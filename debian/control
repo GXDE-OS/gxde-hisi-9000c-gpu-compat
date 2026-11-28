@@ -44,7 +44,8 @@ Description: HiSilicon (Kirin 9000c) GPU compatibility layer for GXDE
     gxde-wlcom session (kept for one release)
   - UOS libwayland 1.21 client/cursor libraries (the hisi driver was
     built against them; Debian's 1.23 lacks wl_proxy_ref & co.)
-  - libhisi_gbm_shim.so LD_PRELOAD shim (eglGetPlatformDisplay for Qt,
+  - libhisi_gbm_shim.so LD_PRELOAD shim (eglGetPlatformDisplay and
+    EGL 1.5 platform-surface entry points for Qt,
     gbm_bo_create_with_modifiers2/gbm_bo_get_fd_for_plane for Xwayland,
     wl_proxy_get_queue for flakewm, and a corrected
     wl_surface_interface fixing Qt6 "no event 2")

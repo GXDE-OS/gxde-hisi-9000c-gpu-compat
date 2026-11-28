@@ -39,6 +39,19 @@
 - hisi libgbm 缺 `gbm_bo_create_with_modifiers2` /
   `gbm_bo_get_fd_for_plane`，并且对 modifier 列表有坑，Xwayland/glamor 和
   各种客户端需要 shim 兜底。
+- hisi 是 **EGL 1.4**，没有标准 EGL 1.5 的
+  `eglCreatePlatformWindowSurface` / `eglCreatePlatformPixmapSurface`。
+  Qt 6.8 的 wayland-egl 客户端集成直接链接这两个名字，缺符号时整个
+  wayland-egl buffer integration 加载失败（日志：
+  `Failed to load client buffer integration: wayland-egl`），Qt Quick
+  只能退回软件渲染。shim 把标准 1.5 名字转发到 hisi 的 EXT 版本，EXT
+  没有时再降级到旧的 `eglCreateWindowSurface` / `eglCreatePixmapSurface`。
+  这既影响普通 Qt 应用，也直接影响 GXDM 登录界面的流畅度。
+- hisi EGL 只支持 **OpenGL ES**，没有桌面 GL。Qt Quick 默认会按桌面 GL
+  找 EGLConfig，hisi 返回 0 个配置，窗口表面创建失败（`Cannot find
+  EGLConfig` / `Could not create EGL surface` / `eglSwapBuffers ... surface 0x0`）。
+  Qt 应用需要显式请求 `QSurfaceFormat::OpenGLES`；GXDM 的 neo greeter 在
+  `GXDM_HISI_9000C=1` 时会这样做。
 - Vulkan 那边 `libhvgr` 在**旧内核**上 4G 显存预留 ioctl（`0xc010530e`）永远
   返回 `EPERM`，与内核 hvgr UAPI 不匹配，Mesa→ZINK→libhvgr 的硬件路径也走不通。
 

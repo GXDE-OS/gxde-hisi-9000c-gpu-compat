@@ -1,3 +1,17 @@
+gxde-hisi-9000c-gpu-compat (1.0.15) unstable; urgency=medium
+
+  * shim 补齐 EGL 1.5 的 eglCreatePlatformWindowSurface /
+    eglCreatePlatformPixmapSurface：hisi 是 EGL 1.4，Qt 6.8 的
+    wayland-egl 客户端集成（libQt6WaylandEglClientHwIntegration）
+    直接链接标准 1.5 名字，缺符号时 Qt 报
+    "Failed to load client buffer integration: wayland-egl"，Qt Quick
+    整体退回软件渲染——GXDM 登录界面因此很卡。补齐后 Qt Wayland
+    客户端可正常走 hisi EGL；优先转发 EXT，缺失时把 EGLAttrib 列表
+    降级成 EGLint 调用 eglCreateWindowSurface/eglCreatePixmapSurface。
+  * README 补充 Qt/GXDM 硬件加速说明。
+
+ -- shenmo <shenmo@spark-app.store>  Sat, 28 Nov 2026 17:20:00 +0800
+
 gxde-hisi-9000c-gpu-compat (1.0.14) unstable; urgency=medium
 
   * 适配 GXDE 25.6 起以 flakewm 取代 gxde-wlcom 成为默认合成器：

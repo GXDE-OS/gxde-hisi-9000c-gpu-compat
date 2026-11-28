@@ -177,6 +177,95 @@ EGLDisplay eglGetPlatformDisplay(EGLenum platform, void *native_display,
 }
 
 /* ------------------------------------------------------------------ */
+/* EGL 1.5 API 缺失补丁: eglCreatePlatformWindowSurface /              */
+/* eglCreatePlatformPixmapSurface.                                    */
+/*                                                                     */
+/* hisi 是 EGL 1.4，只导出旧的 eglCreateWindowSurface /                */
+/* eglCreatePixmapSurface，以及经 eglGetProcAddress 才能取到的        */
+/* eglCreatePlatform*SurfaceEXT。Qt 6.8 的 wayland-egl 客户端集成     */
+/* （libQt6WaylandEglClientHwIntegration）直接链接标准 EGL 1.5 名字， */
+/* 缺符号时 Qt 报 "Failed to load client buffer integration:          */
+/* wayland-egl"，Qt Quick 退回软件渲染——GXDM 登录界面、所有 Qt 应用   */
+/* 都会变成 llvmpipe。这里优先转发 EXT，EXT 也没有时把 EGLAttrib      */
+/* 列表降级成 EGLint 列表调用旧接口。                                 */
+/* ------------------------------------------------------------------ */
+typedef void *EGLSurface;
+typedef void *EGLConfig;
+typedef int32_t EGLint;
+
+#define SHIM_EGL_NONE 0x3038
+
+static EGLSurface shim_legacy_surface(EGLDisplay dpy, EGLConfig config,
+                                      void *native_surface,
+                                      const EGLAttrib *attrib_list, bool pixmap)
+{
+    static EGLSurface (*window_fn)(EGLDisplay, EGLConfig, void *, const EGLint *);
+    static EGLSurface (*pixmap_fn)(EGLDisplay, EGLConfig, void *, const EGLint *);
+    EGLSurface (*legacy_fn)(EGLDisplay, EGLConfig, void *, const EGLint *) = NULL;
+
+    if (pixmap) {
+        if (!pixmap_fn)
+            pixmap_fn = (void *)dlsym(RTLD_NEXT, "eglCreatePixmapSurface");
+        legacy_fn = pixmap_fn;
+    } else {
+        if (!window_fn)
+            window_fn = (void *)dlsym(RTLD_NEXT, "eglCreateWindowSurface");
+        legacy_fn = window_fn;
+    }
+    if (!legacy_fn) {
+        errno = ENOSYS;
+        return NULL;
+    }
+    if (!attrib_list)
+        return legacy_fn(dpy, config, native_surface, NULL);
+
+    /* EGLAttrib is intptr_t, the legacy entry points take EGLint pairs. */
+    EGLint attrs[32];
+    size_t i = 0;
+    for (; i + 1 < sizeof(attrs) / sizeof(attrs[0]); i += 2) {
+        if (attrib_list[i] == SHIM_EGL_NONE) {
+            attrs[i] = SHIM_EGL_NONE;
+            break;
+        }
+        attrs[i] = (EGLint)attrib_list[i];
+        attrs[i + 1] = (EGLint)attrib_list[i + 1];
+    }
+    return legacy_fn(dpy, config, native_surface, attrs);
+}
+
+EGLSurface eglCreatePlatformWindowSurface(EGLDisplay dpy, EGLConfig config,
+                                          void *native_window,
+                                          const EGLAttrib *attrib_list)
+{
+    static EGLSurface (*ext_fn)(EGLDisplay, EGLConfig, void *, const EGLAttrib *);
+    if (!ext_fn) {
+        void *(*gpa)(const char *) = (void *)dlsym(RTLD_NEXT, "eglGetProcAddress");
+        if (gpa)
+            ext_fn = (EGLSurface (*)(EGLDisplay, EGLConfig, void *, const EGLAttrib *))
+                     gpa("eglCreatePlatformWindowSurfaceEXT");
+    }
+    if (ext_fn)
+        return ext_fn(dpy, config, native_window, attrib_list);
+    return shim_legacy_surface(dpy, config, native_window, attrib_list, false);
+}
+
+EGLSurface eglCreatePlatformPixmapSurface(EGLDisplay dpy, EGLConfig config,
+                                          void *native_pixmap,
+                                          const EGLAttrib *attrib_list)
+{
+    static EGLSurface (*ext_fn)(EGLDisplay, EGLConfig, void *, const EGLAttrib *);
+    if (!ext_fn) {
+        void *(*gpa)(const char *) = (void *)dlsym(RTLD_NEXT, "eglGetProcAddress");
+        if (gpa)
+            ext_fn = (EGLSurface (*)(EGLDisplay, EGLConfig, void *, const EGLAttrib *))
+                     gpa("eglCreatePlatformPixmapSurfaceEXT");
+    }
+    if (ext_fn)
+        return ext_fn(dpy, config, native_pixmap, attrib_list);
+    return shim_legacy_surface(dpy, config, native_pixmap, attrib_list, true);
+}
+
+/* ------------------------------------------------------------------ */
 /* Wayland 1.23 API 缺失补丁: wl_display_create_queue_with_name.      */
 /* Mesa 的 libEGL_mesa / libvulkan_lvp（软件 Vulkan）按 wayland 1.23  */
 /* 编译，引用此符号；UOS 1.21 没有。真实实现：转发到                  */
