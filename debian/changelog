@@ -1,3 +1,17 @@
+gxde-hisi-9000c-gpu-compat (1.0.16) unstable; urgency=medium
+
+  * shim 增加桌面 GL -> OpenGL ES 的 eglChooseConfig 兜底：hisi 只支持
+    GLES，Qt Quick / QtWebEngine 应用默认按桌面 GL 请求 EGLConfig，得到
+    0 个配置后窗口表面创建失败，表现为应用起不来或白屏（gxde-ai-see
+    的传送门是 QWidget 能起，chat 的 Qt Quick/WebEngine 视图白屏）。
+    第一次 eglChooseConfig 拿不到配置且请求含 EGL_OPENGL_BIT 时，自动
+    换成 EGL_OPENGL_ES2_BIT 重试；Mesa 等真正支持桌面 GL 的驱动第一次
+    就有配置，不会受影响。这样 Qt Quick 应用无需逐个改代码即可在
+    9000c 上走 hisi 硬件渲染。
+  * README 补充通用 Qt Quick 兼容说明。
+
+ -- shenmo <shenmo@spark-app.store>  Sun, 29 Nov 2026 00:10:00 +0800
+
 gxde-hisi-9000c-gpu-compat (1.0.15) unstable; urgency=medium
 
   * shim 补齐 EGL 1.5 的 eglCreatePlatformWindowSurface /

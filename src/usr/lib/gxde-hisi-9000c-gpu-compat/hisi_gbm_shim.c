@@ -266,6 +266,62 @@ EGLSurface eglCreatePlatformPixmapSurface(EGLDisplay dpy, EGLConfig config,
 }
 
 /* ------------------------------------------------------------------ */
+/* 桌面 GL -> OpenGL ES 的 EGLConfig 兜底。                            */
+/*                                                                     */
+/* hisi 只支持 OpenGL ES，没有桌面 GL。Qt Quick / QtWebEngine 默认按   */
+/* 桌面 GL 请求 EGLConfig（EGL_RENDERABLE_TYPE 含 EGL_OPENGL_BIT），   */
+/* hisi 返回 0 个配置，随后窗口表面/QuickWidget 创建失败，应用表现为  */
+/* 起不来或白屏。                                                      */
+/*                                                                     */
+/* 第一次 eglChooseConfig 没拿到配置时，若请求里包含 EGL_OPENGL_BIT，  */
+/* 把它替换成 EGL_OPENGL_ES2_BIT 再试一次。真正支持桌面 GL 的驱动     */
+/* （Mesa 等）第一次就有配置，不会进入这个重试，因此不影响 Mesa 应用。 */
+/* ------------------------------------------------------------------ */
+typedef unsigned int EGLBoolean;
+#define SHIM_EGL_OPENGL_BIT 0x0008
+#define SHIM_EGL_OPENGL_ES2_BIT 0x0004
+#define SHIM_EGL_RENDERABLE_TYPE 0x3040
+
+EGLBoolean eglChooseConfig(EGLDisplay dpy, const EGLint *attrib_list,
+                           EGLConfig *configs, EGLint config_size,
+                           EGLint *num_config)
+{
+    static EGLBoolean (*real_fn)(EGLDisplay, const EGLint *, EGLConfig *,
+                                 EGLint, EGLint *);
+    if (!real_fn)
+        real_fn = (void *)dlsym(RTLD_NEXT, "eglChooseConfig");
+    if (!real_fn) {
+        errno = ENOSYS;
+        return 0;
+    }
+
+    EGLBoolean ok = real_fn(dpy, attrib_list, configs, config_size, num_config);
+    if ((ok && num_config && *num_config > 0) || !attrib_list)
+        return ok;
+
+    /* Retry with the ES2 renderable bit for hisi (no desktop GL). */
+    EGLint patched[64];
+    size_t i = 0, j = 0;
+    bool rewrote = false;
+    while (attrib_list[i] != SHIM_EGL_NONE && i + 1 < sizeof(patched) / sizeof(patched[0])) {
+        EGLint attr = attrib_list[i];
+        EGLint value = attrib_list[i + 1];
+        if (attr == SHIM_EGL_RENDERABLE_TYPE && (value & SHIM_EGL_OPENGL_BIT)) {
+            value = (value & ~SHIM_EGL_OPENGL_BIT) | SHIM_EGL_OPENGL_ES2_BIT;
+            rewrote = true;
+        }
+        patched[j++] = attr;
+        patched[j++] = value;
+        i += 2;
+    }
+    patched[j++] = SHIM_EGL_NONE;
+    if (!rewrote)
+        return ok;
+
+    return real_fn(dpy, patched, configs, config_size, num_config);
+}
+
+/* ------------------------------------------------------------------ */
 /* Wayland 1.23 API 缺失补丁: wl_display_create_queue_with_name.      */
 /* Mesa 的 libEGL_mesa / libvulkan_lvp（软件 Vulkan）按 wayland 1.23  */
 /* 编译，引用此符号；UOS 1.21 没有。真实实现：转发到                  */

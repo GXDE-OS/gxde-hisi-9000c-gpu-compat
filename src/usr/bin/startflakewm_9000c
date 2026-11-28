@@ -47,6 +47,12 @@ export KYWC_EGL_NO_MODIFIERS=1
 # Xwayland 用 Mesa（软件），剥离 hisi 环境
 export WLR_XWAYLAND=$HISI_DIR/xwayland-mesa
 
+# QtWebEngine（gxde-ai-see 的 chat 等）在 hisi 上做 GPU 合成时会走
+# dmabuf/Vulkan 纹理，Qt 的 OpenGL RHI 消费不了，表现为网页白屏。
+# 关闭 Chromium 的 GPU 合成即可正常显示，不影响 Qt Quick 自身的 hisi 加速。
+export QTWEBENGINE_CHROMIUM_FLAGS="${QTWEBENGINE_CHROMIUM_FLAGS:+$QTWEBENGINE_CHROMIUM_FLAGS }--disable-gpu-compositing"
+
+
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 # 清理陈旧 X socket（否则 Xwayland 会挑 :1 导致 DISPLAY 不匹配）
 rm -f /tmp/.X*-lock /tmp/.X11-unix/X* 2>/dev/null

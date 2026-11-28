@@ -49,9 +49,19 @@
   这既影响普通 Qt 应用，也直接影响 GXDM 登录界面的流畅度。
 - hisi EGL 只支持 **OpenGL ES**，没有桌面 GL。Qt Quick 默认会按桌面 GL
   找 EGLConfig，hisi 返回 0 个配置，窗口表面创建失败（`Cannot find
-  EGLConfig` / `Could not create EGL surface` / `eglSwapBuffers ... surface 0x0`）。
-  Qt 应用需要显式请求 `QSurfaceFormat::OpenGLES`；GXDM 的 neo greeter 在
-  `GXDM_HISI_9000C=1` 时会这样做。
+  EGLConfig` / `Could not create EGL surface` / `eglSwapBuffers ... surface 0x0`），
+  应用表现为起不来或白屏。GXDM 的 neo greeter 显式请求
+  `QSurfaceFormat::OpenGLES`；对于其它 Qt Quick 应用，shim 在
+  `eglChooseConfig` 第一次返回 0 个配置且请求包含 `EGL_OPENGL_BIT` 时，
+  会自动改成 `EGL_OPENGL_ES2_BIT` 重试。这样 `gxde-ai-see` 这类没有做
+  特殊处理的 Qt Quick 应用也能直接拿到 ES 配置、走 hisi 硬件渲染
+  （真正支持桌面 GL 的 Mesa 第一次就有配置，不会进入这个重试）。
+- QtWebEngine（例如 `gxde-ai-see` 的 chat 网页）在 hisi 上做 GPU 合成时
+  会走 dma-buf/Vulkan 纹理，Qt 的 OpenGL RHI 无法消费，网页表现为白屏
+  （日志里是 `dma_buf acquisition failure` / `Backend texture is not a
+  Vulkan texture` / `Compositor returned null texture`）。会话启动器会设置
+  `QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu-compositing`，让 Chromium
+  改用软件合成；传送门等 Qt Quick 部分仍然走 hisi 硬件渲染。
 - Vulkan 那边 `libhvgr` 在**旧内核**上 4G 显存预留 ioctl（`0xc010530e`）永远
   返回 `EPERM`，与内核 hvgr UAPI 不匹配，Mesa→ZINK→libhvgr 的硬件路径也走不通。
 
