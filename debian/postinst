@@ -1,22 +1,54 @@
 #!/bin/sh
 set -e
 
-# 安装/升级后，把 GXDE Display Manager (gxdm) 登录界面预选的会话设为
-# gxde-wlcom：麒麟 9000c 设备装完本包后，重启/下次登录界面即默认走
-# /usr/bin/startgxde_wlcom_9000c 的 hisi 硬件加速会话。
+# 安装/升级后，把 gxdm 登录界面预选的会话从旧默认（gxde-wlcom）迁移到
+# gxde-flakewm：麒麟 9000c 设备装完本包后，重启/下次登录界面即默认走
+# /usr/bin/startflakewm → /usr/bin/startflakewm_9000c 的 hisi 硬件加速会话。
 #
-# gxdm 在 /var/lib/gxdm/state.conf 的 [Last] Session= 中保存预选会话，
-# 这里只替换 Session，保留 [Last] User 与 [Greeter] 等原有配置。
-# 用户之后在登录界面手动选择其他会话时，gxdm 仍会按用户选择更新。
+# 只迁移「未设置」或「旧默认」的情况：
+#   - 没有 state.conf                                     → 写入 gxde-flakewm
+#   - Session 仍是 gxde-wlcom.desktop / deepin.desktop    → 改成 gxde-flakewm
+#   - 用户已手动选择其他会话（labwc/weston/...）          → 保持不动
+#
+# gxdm 在运行期间会把内存中的会话状态写回 state.conf，所以除了直接修改
+# state.conf，还会放置 gxdm 自己的迁移标记 /var/lib/gxdm/.migrate-to-flakewm，
+# 让 gxdm 下次启动时再迁移一次（gxdm >= 1.3.8-gxde1 支持）。两个动作都是
+# 幂等的，重复执行无副作用。
 
 GXDM_STATE=/var/lib/gxdm/state.conf
-GXDM_SESSION=/usr/share/wayland-sessions/gxde-wlcom.desktop
+GXDM_DIR=/var/lib/gxdm
+GXDM_MARKER=$GXDM_DIR/.migrate-to-flakewm
+FLAKEWM_SESSION=/usr/share/wayland-sessions/gxde-flakewm.desktop
+LEGACY_SESSIONS="/usr/share/wayland-sessions/gxde-wlcom.desktop
+/usr/share/wayland-sessions/deepin.desktop
+/usr/share/wayland-sessions/dde.desktop"
 
+# 读取 state.conf 的 [Last] Session=；没有/读不到则输出空。
+current_session() {
+    [ -f "$GXDM_STATE" ] || return 0
+    awk '
+        /^[[:space:]]*\[/ {
+            in_last = ($0 ~ /^[[:space:]]*\[Last\][[:space:]]*$/)
+            next
+        }
+        in_last && /^[[:space:]]*Session[[:space:]]*=/ {
+            sub(/^[^=]*=[[:space:]]*/, "", $0)
+            gsub(/[[:space:]]+$/, "", $0)
+            print
+            exit
+        }
+    ' "$GXDM_STATE" 2>/dev/null || true
+}
+
+# 把 state.conf 的 [Last] Session 设为全局变量 $GXDM_SESSION，
+# 保留 [Last] User、[Greeter] 等其他配置。
 set_gxdm_default_session() {
     if [ ! -f "$GXDM_STATE" ]; then
         # gxdm 已安装但还没写入过 state.conf：直接创建一个最小配置。
         umask 022
         printf '[Last]\nSession=%s\n' "$GXDM_SESSION" > "$GXDM_STATE"
+        chown root:root "$GXDM_STATE" 2>/dev/null || true
+        chmod 0644 "$GXDM_STATE"
         return
     fi
 
@@ -60,11 +92,39 @@ set_gxdm_default_session() {
     rm -f "$tmp"
 }
 
+# 放置 gxdm 的一次性迁移标记，让运行中的 gxdm 下次启动时再迁移一次。
+drop_gxdm_migration_marker() {
+    [ -d "$GXDM_DIR" ] || return 0
+    : > "$GXDM_MARKER"
+    chown gxdm:gxdm "$GXDM_MARKER" 2>/dev/null || true
+    chmod 0600 "$GXDM_MARKER"
+}
+
 case "$1" in
     configure)
-        # 仅在 gxdm 与 gxde-wlcom 会话文件都已安装时配置。
-        if [ -x /usr/bin/gxdm ] && [ -f "$GXDM_SESSION" ]; then
-            set_gxdm_default_session
+        # 只有在 gxdm 与 flakewm 会话文件都存在时才动作；本包不对 gxdm
+        # 形成硬依赖，未装显示管理器的环境也能正常装/卸本包。
+        if [ -x /usr/bin/gxdm ] && [ -f "$FLAKEWM_SESSION" ]; then
+            session=$(current_session)
+            case "$session" in
+                "")
+                    # 未设置：设成 flakewm（新装机器）
+                    GXDM_SESSION=$FLAKEWM_SESSION
+                    set_gxdm_default_session
+                    drop_gxdm_migration_marker
+                    ;;
+                *)
+                    # 只迁移旧默认会话，保留用户手动选择的其他会话
+                    for legacy in $LEGACY_SESSIONS; do
+                        if [ "$session" = "$legacy" ]; then
+                            GXDM_SESSION=$FLAKEWM_SESSION
+                            set_gxdm_default_session
+                            drop_gxdm_migration_marker
+                            break
+                        fi
+                    done
+                    ;;
+            esac
         fi
     ;;
 esac

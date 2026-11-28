@@ -22,6 +22,8 @@
 
 struct gbm_device;
 struct gbm_bo;
+struct wl_proxy;
+struct wl_event_queue;
 
 /* ------------------------------------------------------------------ */
 /* Kirin 9000c (Maleoon 910) gbm quirk workaround.                     */
@@ -189,6 +191,32 @@ struct wl_event_queue *wl_display_create_queue_with_name(void *display,
     if (real_fn)
         return real_fn(display);
     return NULL;
+}
+
+/* ------------------------------------------------------------------ */
+/* Wayland 1.23 API 缺失补丁: wl_proxy_get_queue.                     */
+/*                                                                     */
+/* flakewm 的 vendored wlroots wayland（nested）后端引用了 wayland    */
+/* 1.22+ 才导出的 wl_proxy_get_queue；UOS 1.21 没有。flakewm 没有开   */
+/* BIND_NOW，正常 DRM 会话不会调用到 nested 后端，所以不补也能启动； */
+/* 但 LD_PRELOAD 会进入所有客户端，补上可避免 nested / 新版客户端    */
+/* 在调用时因未定义符号崩溃。                                         */
+/*                                                                     */
+/* UOS 1.21 与系统 1.23 的 struct wl_proxy 布局一致（本包内 UOS 库的  */
+/* wl_proxy_ref 用 [x0,#44] 访问 refcount，可反推 flags=40、queue=32；*/
+/* 系统 libwayland 的 wl_proxy_get_queue 反汇编也是 ldr x0,[x0,#32]）。*/
+/* 优先转发到真实实现，找不到再按固定偏移读取。                       */
+/* ------------------------------------------------------------------ */
+struct wl_event_queue *wl_proxy_get_queue(const struct wl_proxy *proxy)
+{
+    static struct wl_event_queue *(*real_fn)(const struct wl_proxy *);
+    if (!real_fn)
+        real_fn = (void *)dlsym(RTLD_NEXT, "wl_proxy_get_queue");
+    if (real_fn)
+        return real_fn(proxy);
+    if (!proxy)
+        return NULL;
+    return *(struct wl_event_queue **)((const char *)proxy + 32);
 }
 
 /* ------------------------------------------------------------------ */

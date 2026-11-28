@@ -1,3 +1,27 @@
+gxde-hisi-9000c-gpu-compat (1.0.14) unstable; urgency=medium
+
+  * 适配 GXDE 25.6 起以 flakewm 取代 gxde-wlcom 成为默认合成器：
+    - 新增 /usr/bin/startflakewm_9000c（flakewm 的 /usr/bin/startflakewm
+      检测 9000c 内核后调用），沿用 hisi EGL/gbm + UOS libwayland 1.21
+      环境并 exec /usr/bin/flakewm -s /usr/bin/startdde；
+    - 不再导出 DISPLAY，并清理 WAYLAND_DISPLAY/WAYLAND_SOCKET，
+      避免 flakewm 的 backend autocreate 误选嵌套后端（DISPLAY 由
+      flakewm 在 Xwayland ready 后自行 setenv）；
+    - DDE_CURRENT_COMPOSITOR 改为 flakewm，QT_QPA_PLATFORM 显式设为
+      wayland，TLPM 开关改用 FLAKEWM_DONOT_BROADCAST_TLPM=ON 以沿用
+      旧 9000c 会话行为；
+    - Depends 由 gxde-wlcom 改为 flakewm + gxde-flake-session
+      (>= 3.0.6-gxde5，提供 9000c 跳转块)；
+    - postinst 默认 gxdm 会话迁移到 gxde-flakewm.desktop，只迁移未设置
+      或旧 gxde-wlcom/deepin 默认，保留用户手动选择的其他会话，并放置
+      gxdm 自己的一次性迁移标记作为兜底；
+    - 保留 startgxde_wlcom_9000c 作为 gxde-wlcom 旧会话的兼容启动器；
+    - shim 新增 wl_proxy_get_queue：flakewm 链接的 wayland 1.23 客户端
+      库导出该符号，UOS 1.21 没有，补齐可避免 nested 后端 / 新版客户端
+      因未定义符号崩溃。
+
+ -- shenmo <shenmo@spark-app.store>  Sat, 28 Nov 2026 16:20:00 +0800
+
 gxde-hisi-9000c-gpu-compat (1.0.13) unstable; urgency=medium
 
   * 新增 /usr/local/bin/firefox 启动劫持：只 unset LD_LIBRARY_PATH、
