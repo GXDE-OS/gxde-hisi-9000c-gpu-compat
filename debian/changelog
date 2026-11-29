@@ -1,3 +1,11 @@
+gxde-hisi-9000c-gpu-compat (1.0.18) unstable; urgency=medium
+
+  * 9000c flakewm 启动器不再禁用 treeland_personalization 广播。
+    DTK Wayland 通过 personalization manager 判断 hasBlurWindow；禁用该
+    global 会使窗口模糊、圆角等能力检测失败。同步更新启动器副本与 README。
+
+ -- shenmo <shenmo@spark-app.store>  Sun, 29 Nov 2026 13:05:00 +0800
+
 gxde-hisi-9000c-gpu-compat (1.0.17) unstable; urgency=medium
 
   * 9000c 会话启动器的 XDG_SESSION_DESKTOP 改为 GXDE（原 Deepin），

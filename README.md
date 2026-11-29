@@ -198,15 +198,16 @@ startgxde_wlcom_9000c
 |---|---|---|---|
 | `DDE_CURRENT_COMPOSITOR` | `GXWM` | `flakewm` | DDE 据此判断合成器 |
 | `GXWM_DONOT_BROADCAST_TLPM` | `ON` | — | flakewm 改名为 `FLAKEWM_DONOT_BROADCAST_TLPM` |
-| `FLAKEWM_DONOT_BROADCAST_TLPM` | — | `ON` | 沿用旧会话行为，不广播 treeland personalization |
+| `FLAKEWM_DONOT_BROADCAST_TLPM` | — | unset | 正常广播 treeland personalization；DTK 依赖此协议检测 Wayland 窗口效果 |
 | `QT_QPA_PLATFORM` | unset | `wayland` | startflakewm 已设置，启动器兜底 |
 | `DISPLAY` | 预先 `:0` | **不导出** | flakewm 在 Xwayland ready 后自己 `setenv` |
 | `WAYLAND_DISPLAY` | 可能残留 | **unset** | 否则 flakewm 误选嵌套后端 |
 
-`FLAKEWM_DONOT_BROADCAST_TLPM=ON` 是从 gxde-wlcom 时代的 9000c 会话沿用的
-保守设置（客户端拿不到该 global 会回退默认外观，模糊/圆角/自定义标题栏
-失效，但桌面可用）。若确认 flakewm + hisi 下 TLPM 稳定，删除
-`startflakewm_9000c` 里那一行即可恢复特效。
+9000C 启动器默认不设置 `FLAKEWM_DONOT_BROADCAST_TLPM`，因此 flakewm 会正常广播
+`treeland_personalization_manager_v1`。DTK Wayland 分支用该 global 的存在状态作为
+`hasBlurWindow()` / `hasNoTitlebar()` 能力依据；禁用它会令窗口模糊、圆角和自定义标题栏
+能力报告为不可用。仅在 personalization 协议导致桌面无法启动时，才应临时设置
+`FLAKEWM_DONOT_BROADCAST_TLPM=ON` 作为降级救援。
 
 ### GXDM 默认登录会话
 

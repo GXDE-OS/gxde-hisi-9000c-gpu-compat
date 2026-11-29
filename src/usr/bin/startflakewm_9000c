@@ -18,10 +18,9 @@ export PATH=$PATH:/sbin
 export XDG_SESSION_TYPE=wayland
 export XDG_SESSION_DESKTOP=GXDE
 export DDE_CURRENT_COMPOSITOR=flakewm
-# 沿用 gxde-wlcom 时代 9000c 会话的行为：不广播 treeland_personalization，
-# 让 DTK 客户端回退到默认外观，避免 hisi 环境下的特效/壁纸路径出问题。
-# 若确认 flakewm + hisi 下 TLPM 稳定，可以去掉这一行恢复模糊/圆角。
-export FLAKEWM_DONOT_BROADCAST_TLPM=ON
+# Keep Treeland personalization enabled: DTK uses this protocol to detect
+# Wayland blur support and configure window radius.
+unset FLAKEWM_DONOT_BROADCAST_TLPM
 export KYWC_USE_LAYOUT_MANAGER=1
 # startflakewm 已经导出 wayland；这里兜底手工从 TTY 启动的情况。
 export QT_QPA_PLATFORM=wayland
