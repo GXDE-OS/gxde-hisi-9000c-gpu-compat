@@ -353,3 +353,20 @@ CI（`.github/workflows/building.yml`）在推送 tag 时自动构建。
 16. **`debian/postinst` 只迁移 gxdm 的 `[Last] Session`**，不要顺手改
     `/etc/gxdm.conf` 或给包加 gxdm 硬依赖：本包在未装显示管理器的环境下
     也允许安装，postinst 检测到 `/usr/bin/gxdm` 不存在时会跳过。
+
+17. **UOS libwayland 的 `NEEDED: libffi.so.6` 在打包时改写成 `libffi.so.8`**
+    （见 `debian/rules` 的 `override_dh_install`），**不要“还原”成原始二进制**。
+    UOS 1.21 的 libwayland 用 libffi 实现事件分发 trampoline，二进制里写死
+    `libffi.so.6`（libffi 3.2）。它在 hisi 会话里是全进程的
+    `libwayland-client.so.0`，于是 libffi 3.2 会先于 libffi 3.4
+    （`libffi.so.8`，PyGObject / gjs / libgirepository 链接的那份）进入全局
+    符号作用域，把 `ffi_prep_cif` / `ffi_call` / `ffi_type_*` 全部截走：
+    GI 按 3.4 的 `ffi_cif` 布局调进 3.2 的 `ffi_call_SYSV` 后必然段错误，
+    表现为**所有 GTK / Python-GI 应用打不开**（`wowtype-config`、各种
+    gnome/gtk 设置工具，终端里只看到“段错误（核心已转储）”）。两个 soname
+    等长，按字节改写后进程里只剩一份 libffi 3.4，wayland 的 ffi 分发和 GI
+    共用同一实现（已用 `wl_display_roundtrip` 回调分发验证）。判断方法：
+    `LD_PRELOAD=/lib/aarch64-linux-gnu/libffi.so.6 python3 -c "from gi.repository import GObject"`
+    能稳定复现段错误；`grep libffi /proc/<pid>/maps` 同时出现 `.so.6` 和
+    `.so.8` 就是中招了。**不要再改回依赖 `libffi6`**——全系统已无其它库
+    引用它（`apt-cache rdepends libffi6` 只剩本包）。

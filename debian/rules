@@ -9,6 +9,29 @@ override_dh_auto_build:
 	    -o src/usr/lib/gxde-hisi-9000c-gpu-compat/libhisi_gbm_shim.so \
 	    src/usr/lib/gxde-hisi-9000c-gpu-compat/hisi_gbm_shim.c -ldl
 
+# UOS libwayland 1.21 的事件分发 trampoline 是用 libffi 实现的，二进制里写着
+# NEEDED: libffi.so.6（libffi 3.2）。在本会话里它是全进程的
+# libwayland-client.so.0（LD_LIBRARY_PATH=server-egl），于是 libffi.so.6 会先于
+# libffi.so.8（PyGObject / gjs / libgirepository 链接的 3.4）进入全局符号作用域，
+# 把 ffi_prep_cif / ffi_call / ffi_type_* 全部抢走。GI 按 3.4 的结构体布局调进
+# 3.2 的 ffi_call_SYSV 后直接段错误——所有 GTK / Python-GI 应用都打不开
+# （wowtype-config、gnome 系设置工具等），报 "段错误（核心已转储）"。
+#
+# 两个 soname 等长（libffi.so.6 / libffi.so.8），所以直接把 NEEDED 改写成
+# libffi.so.8：进程里只剩一份 libffi 3.4，wayland 的 ffi 事件分发和 GI 用同一份
+# 实现（实测 wl_display_roundtrip 的回调分发正常）。源树里的 UOS 原始二进制保持
+# 不动，改写只在打包暂存目录里做，文件大小不变。
+override_dh_install:
+	dh_install
+	perl -pi -e 's/libffi\.so\.6/libffi.so.8/g' \
+	    debian/gxde-hisi-9000c-gpu-compat/usr/lib/gxde-hisi-9000c-gpu-compat/libwayland-client.so.0.21.0
+	@test "$$(wc -c < debian/gxde-hisi-9000c-gpu-compat/usr/lib/gxde-hisi-9000c-gpu-compat/libwayland-client.so.0.21.0)" = \
+	      "$$(wc -c < src/usr/lib/gxde-hisi-9000c-gpu-compat/libwayland-client.so.0.21.0)" \
+	    || { echo "libwayland-client: libffi soname 改写改变了文件大小，中止"; exit 1; }
+	@readelf -d debian/gxde-hisi-9000c-gpu-compat/usr/lib/gxde-hisi-9000c-gpu-compat/libwayland-client.so.0.21.0 \
+	    | grep -q 'libffi\.so\.8' \
+	    || { echo "libwayland-client: libffi soname 改写未生效，中止"; exit 1; }
+
 # 重新构建前清理生成的 .so，避免陈旧产物
 override_dh_clean:
 	rm -f src/usr/lib/gxde-hisi-9000c-gpu-compat/libhisi_gbm_shim.so

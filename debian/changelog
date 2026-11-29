@@ -1,3 +1,19 @@
+gxde-hisi-9000c-gpu-compat (1.0.19) unstable; urgency=medium
+
+  * 修复 hisi 会话下所有 GTK / Python-GI 应用段错误打不开（wowtype-config
+    报“段错误（核心已转储）”就是它）。根因：UOS libwayland 1.21 的事件分发
+    trampoline 用 libffi 实现，二进制里写死 NEEDED: libffi.so.6；它是会话里
+    全进程的 libwayland-client.so.0，libffi.so.6 抢先进入全局符号作用域，
+    把 PyGObject / gjs / libgirepository 用的 libffi.so.8 的 ffi_prep_cif /
+    ffi_call / ffi_type_* 截走，GI 按 3.4 的结构体调进 3.2 的 ffi_call_SYSV
+    后崩溃。打包时把 NEEDED 按字节改写为 libffi.so.8（soname 等长，文件大小
+    不变），进程里只剩一份 libffi 3.4；已实测 wayland 的 ffi 事件分发与 GI
+    共用 3.4 正常。
+  * 依赖 libffi6 改为 libffi8（全系统已无其它库依赖 libffi6）。
+  * README 增加对应维护注意事项。
+
+ -- shenmo <shenmo@spark-app.store>  Sun, 29 Nov 2026 18:40:00 +0800
+
 gxde-hisi-9000c-gpu-compat (1.0.18) unstable; urgency=medium
 
   * 9000c flakewm 启动器不再禁用 treeland_personalization 广播。
