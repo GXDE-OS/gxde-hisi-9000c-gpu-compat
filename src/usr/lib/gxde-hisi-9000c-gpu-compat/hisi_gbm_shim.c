@@ -22,6 +22,8 @@
 
 struct gbm_device;
 struct gbm_bo;
+struct wl_proxy;
+struct wl_event_queue;
 
 /* ------------------------------------------------------------------ */
 /* Kirin 9000c (Maleoon 910) gbm quirk workaround.                     */
@@ -175,6 +177,151 @@ EGLDisplay eglGetPlatformDisplay(EGLenum platform, void *native_display,
 }
 
 /* ------------------------------------------------------------------ */
+/* EGL 1.5 API 缺失补丁: eglCreatePlatformWindowSurface /              */
+/* eglCreatePlatformPixmapSurface.                                    */
+/*                                                                     */
+/* hisi 是 EGL 1.4，只导出旧的 eglCreateWindowSurface /                */
+/* eglCreatePixmapSurface，以及经 eglGetProcAddress 才能取到的        */
+/* eglCreatePlatform*SurfaceEXT。Qt 6.8 的 wayland-egl 客户端集成     */
+/* （libQt6WaylandEglClientHwIntegration）直接链接标准 EGL 1.5 名字， */
+/* 缺符号时 Qt 报 "Failed to load client buffer integration:          */
+/* wayland-egl"，Qt Quick 退回软件渲染——GXDM 登录界面、所有 Qt 应用   */
+/* 都会变成 llvmpipe。这里优先转发 EXT，EXT 也没有时把 EGLAttrib      */
+/* 列表降级成 EGLint 列表调用旧接口。                                 */
+/* ------------------------------------------------------------------ */
+typedef void *EGLSurface;
+typedef void *EGLConfig;
+typedef int32_t EGLint;
+
+#define SHIM_EGL_NONE 0x3038
+
+static EGLSurface shim_legacy_surface(EGLDisplay dpy, EGLConfig config,
+                                      void *native_surface,
+                                      const EGLAttrib *attrib_list, bool pixmap)
+{
+    static EGLSurface (*window_fn)(EGLDisplay, EGLConfig, void *, const EGLint *);
+    static EGLSurface (*pixmap_fn)(EGLDisplay, EGLConfig, void *, const EGLint *);
+    EGLSurface (*legacy_fn)(EGLDisplay, EGLConfig, void *, const EGLint *) = NULL;
+
+    if (pixmap) {
+        if (!pixmap_fn)
+            pixmap_fn = (void *)dlsym(RTLD_NEXT, "eglCreatePixmapSurface");
+        legacy_fn = pixmap_fn;
+    } else {
+        if (!window_fn)
+            window_fn = (void *)dlsym(RTLD_NEXT, "eglCreateWindowSurface");
+        legacy_fn = window_fn;
+    }
+    if (!legacy_fn) {
+        errno = ENOSYS;
+        return NULL;
+    }
+    if (!attrib_list)
+        return legacy_fn(dpy, config, native_surface, NULL);
+
+    /* EGLAttrib is intptr_t, the legacy entry points take EGLint pairs. */
+    EGLint attrs[32];
+    size_t i = 0;
+    for (; i + 1 < sizeof(attrs) / sizeof(attrs[0]); i += 2) {
+        if (attrib_list[i] == SHIM_EGL_NONE) {
+            attrs[i] = SHIM_EGL_NONE;
+            break;
+        }
+        attrs[i] = (EGLint)attrib_list[i];
+        attrs[i + 1] = (EGLint)attrib_list[i + 1];
+    }
+    return legacy_fn(dpy, config, native_surface, attrs);
+}
+
+EGLSurface eglCreatePlatformWindowSurface(EGLDisplay dpy, EGLConfig config,
+                                          void *native_window,
+                                          const EGLAttrib *attrib_list)
+{
+    static EGLSurface (*ext_fn)(EGLDisplay, EGLConfig, void *, const EGLAttrib *);
+    if (!ext_fn) {
+        void *(*gpa)(const char *) = (void *)dlsym(RTLD_NEXT, "eglGetProcAddress");
+        if (gpa)
+            ext_fn = (EGLSurface (*)(EGLDisplay, EGLConfig, void *, const EGLAttrib *))
+                     gpa("eglCreatePlatformWindowSurfaceEXT");
+    }
+    if (ext_fn)
+        return ext_fn(dpy, config, native_window, attrib_list);
+    return shim_legacy_surface(dpy, config, native_window, attrib_list, false);
+}
+
+EGLSurface eglCreatePlatformPixmapSurface(EGLDisplay dpy, EGLConfig config,
+                                          void *native_pixmap,
+                                          const EGLAttrib *attrib_list)
+{
+    static EGLSurface (*ext_fn)(EGLDisplay, EGLConfig, void *, const EGLAttrib *);
+    if (!ext_fn) {
+        void *(*gpa)(const char *) = (void *)dlsym(RTLD_NEXT, "eglGetProcAddress");
+        if (gpa)
+            ext_fn = (EGLSurface (*)(EGLDisplay, EGLConfig, void *, const EGLAttrib *))
+                     gpa("eglCreatePlatformPixmapSurfaceEXT");
+    }
+    if (ext_fn)
+        return ext_fn(dpy, config, native_pixmap, attrib_list);
+    return shim_legacy_surface(dpy, config, native_pixmap, attrib_list, true);
+}
+
+/* ------------------------------------------------------------------ */
+/* 桌面 GL -> OpenGL ES 的 EGLConfig 兜底。                            */
+/*                                                                     */
+/* hisi 只支持 OpenGL ES，没有桌面 GL。Qt Quick / QtWebEngine 默认按   */
+/* 桌面 GL 请求 EGLConfig（EGL_RENDERABLE_TYPE 含 EGL_OPENGL_BIT），   */
+/* hisi 返回 0 个配置，随后窗口表面/QuickWidget 创建失败，应用表现为  */
+/* 起不来或白屏。                                                      */
+/*                                                                     */
+/* 第一次 eglChooseConfig 没拿到配置时，若请求里包含 EGL_OPENGL_BIT，  */
+/* 把它替换成 EGL_OPENGL_ES2_BIT 再试一次。真正支持桌面 GL 的驱动     */
+/* （Mesa 等）第一次就有配置，不会进入这个重试，因此不影响 Mesa 应用。 */
+/* ------------------------------------------------------------------ */
+typedef unsigned int EGLBoolean;
+#define SHIM_EGL_OPENGL_BIT 0x0008
+#define SHIM_EGL_OPENGL_ES2_BIT 0x0004
+#define SHIM_EGL_RENDERABLE_TYPE 0x3040
+
+EGLBoolean eglChooseConfig(EGLDisplay dpy, const EGLint *attrib_list,
+                           EGLConfig *configs, EGLint config_size,
+                           EGLint *num_config)
+{
+    static EGLBoolean (*real_fn)(EGLDisplay, const EGLint *, EGLConfig *,
+                                 EGLint, EGLint *);
+    if (!real_fn)
+        real_fn = (void *)dlsym(RTLD_NEXT, "eglChooseConfig");
+    if (!real_fn) {
+        errno = ENOSYS;
+        return 0;
+    }
+
+    EGLBoolean ok = real_fn(dpy, attrib_list, configs, config_size, num_config);
+    if ((ok && num_config && *num_config > 0) || !attrib_list)
+        return ok;
+
+    /* Retry with the ES2 renderable bit for hisi (no desktop GL). */
+    EGLint patched[64];
+    size_t i = 0, j = 0;
+    bool rewrote = false;
+    while (attrib_list[i] != SHIM_EGL_NONE && i + 1 < sizeof(patched) / sizeof(patched[0])) {
+        EGLint attr = attrib_list[i];
+        EGLint value = attrib_list[i + 1];
+        if (attr == SHIM_EGL_RENDERABLE_TYPE && (value & SHIM_EGL_OPENGL_BIT)) {
+            value = (value & ~SHIM_EGL_OPENGL_BIT) | SHIM_EGL_OPENGL_ES2_BIT;
+            rewrote = true;
+        }
+        patched[j++] = attr;
+        patched[j++] = value;
+        i += 2;
+    }
+    patched[j++] = SHIM_EGL_NONE;
+    if (!rewrote)
+        return ok;
+
+    return real_fn(dpy, patched, configs, config_size, num_config);
+}
+
+/* ------------------------------------------------------------------ */
 /* Wayland 1.23 API 缺失补丁: wl_display_create_queue_with_name.      */
 /* Mesa 的 libEGL_mesa / libvulkan_lvp（软件 Vulkan）按 wayland 1.23  */
 /* 编译，引用此符号；UOS 1.21 没有。真实实现：转发到                  */
@@ -189,6 +336,32 @@ struct wl_event_queue *wl_display_create_queue_with_name(void *display,
     if (real_fn)
         return real_fn(display);
     return NULL;
+}
+
+/* ------------------------------------------------------------------ */
+/* Wayland 1.23 API 缺失补丁: wl_proxy_get_queue.                     */
+/*                                                                     */
+/* flakewm 的 vendored wlroots wayland（nested）后端引用了 wayland    */
+/* 1.22+ 才导出的 wl_proxy_get_queue；UOS 1.21 没有。flakewm 没有开   */
+/* BIND_NOW，正常 DRM 会话不会调用到 nested 后端，所以不补也能启动； */
+/* 但 LD_PRELOAD 会进入所有客户端，补上可避免 nested / 新版客户端    */
+/* 在调用时因未定义符号崩溃。                                         */
+/*                                                                     */
+/* UOS 1.21 与系统 1.23 的 struct wl_proxy 布局一致（本包内 UOS 库的  */
+/* wl_proxy_ref 用 [x0,#44] 访问 refcount，可反推 flags=40、queue=32；*/
+/* 系统 libwayland 的 wl_proxy_get_queue 反汇编也是 ldr x0,[x0,#32]）。*/
+/* 优先转发到真实实现，找不到再按固定偏移读取。                       */
+/* ------------------------------------------------------------------ */
+struct wl_event_queue *wl_proxy_get_queue(const struct wl_proxy *proxy)
+{
+    static struct wl_event_queue *(*real_fn)(const struct wl_proxy *);
+    if (!real_fn)
+        real_fn = (void *)dlsym(RTLD_NEXT, "wl_proxy_get_queue");
+    if (real_fn)
+        return real_fn(proxy);
+    if (!proxy)
+        return NULL;
+    return *(struct wl_event_queue **)((const char *)proxy + 32);
 }
 
 /* ------------------------------------------------------------------ */

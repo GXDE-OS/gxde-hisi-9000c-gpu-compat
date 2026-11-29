@@ -1,0 +1,59 @@
+#!/bin/bash
+# ============================================================
+# startflakewm_9000c — hisi GPU (Maleoon 910) 硬件加速
+# GXDE / FlakeWM 会话启动器（麒麟 9000c 内核）。
+#
+# 由 /usr/bin/startflakewm 检测到 kirin 9000c 后调用；
+# 也可在文本终端手动执行（先 sudo systemctl stop gxdm）。
+#
+# 组件由 gxde-hisi-9000c-gpu-compat 包提供：
+#   - server-egl/          hisi libEGL/gbm/GLESv2 + UOS libwayland 1.21
+#   - libhisi_gbm_shim.so  eglGetPlatformDisplay + gbm_* 兼容 + 修正的
+#                          wl_surface_interface（解决 Qt6 "no event 2"）
+#                          + wl_proxy_get_queue（flakewm 链接了 wayland 1.23
+#                          才有的符号，UOS 1.21 没有）
+#   - xwayland-mesa        Xwayland 用系统 Mesa，避免 hisi GL 崩溃
+# ============================================================
+export PATH=$PATH:/sbin
+export XDG_SESSION_TYPE=wayland
+export XDG_SESSION_DESKTOP=GXDE
+export DDE_CURRENT_COMPOSITOR=flakewm
+# Keep Treeland personalization enabled: DTK uses this protocol to detect
+# Wayland blur support and configure window radius.
+unset FLAKEWM_DONOT_BROADCAST_TLPM
+export KYWC_USE_LAYOUT_MANAGER=1
+# startflakewm 已经导出 wayland；这里兜底手工从 TTY 启动的情况。
+export QT_QPA_PLATFORM=wayland
+unset DTK2_XWAYLAND
+
+# libseat 强制 logind（与 gxdm 一致）
+if [ -z "$LIBSEAT_BACKEND" ] && [ -n "$XDG_SESSION_ID" ] && [ -d /run/systemd/seats ]; then
+    export LIBSEAT_BACKEND=logind
+fi
+
+# === hisi GPU 硬件加速环境 ===
+HISI_DIR=/usr/lib/gxde-hisi-9000c-gpu-compat
+export LD_LIBRARY_PATH=$HISI_DIR/server-egl
+export LD_PRELOAD=$HISI_DIR/libhisi_gbm_shim.so
+# flakewm 的 ky_backend_autocreate() 只要看到 WAYLAND_DISPLAY/WAYLAND_SOCKET/
+# DISPLAY 就会走 wlr_backend_autocreate() 的嵌套分支；显式强制 DRM，并清掉这些
+# 残留变量（DISPLAY 由 flakewm 启动 Xwayland 后自己 setenv）。
+unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY
+export WLR_BACKENDS=drm,libinput
+# 跳过 EGL modifier 查询，避免 hisi 拒绝仅 {INVALID} 的列表
+export WLR_EGL_NO_MODIFIERS=1
+export KYWC_EGL_NO_MODIFIERS=1
+# Xwayland 用 Mesa（软件），剥离 hisi 环境
+export WLR_XWAYLAND=$HISI_DIR/xwayland-mesa
+
+# QtWebEngine（gxde-ai-see 的 chat 等）在 hisi 上做 GPU 合成时会走
+# dmabuf/Vulkan 纹理，Qt 的 OpenGL RHI 消费不了，表现为网页白屏。
+# 关闭 Chromium 的 GPU 合成即可正常显示，不影响 Qt Quick 自身的 hisi 加速。
+export QTWEBENGINE_CHROMIUM_FLAGS="${QTWEBENGINE_CHROMIUM_FLAGS:+$QTWEBENGINE_CHROMIUM_FLAGS }--disable-gpu-compositing"
+
+
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+# 清理陈旧 X socket（否则 Xwayland 会挑 :1 导致 DISPLAY 不匹配）
+rm -f /tmp/.X*-lock /tmp/.X11-unix/X* 2>/dev/null
+
+exec /usr/bin/flakewm -s /usr/bin/startdde "$@"

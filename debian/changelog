@@ -1,3 +1,70 @@
+gxde-hisi-9000c-gpu-compat (1.0.18) unstable; urgency=medium
+
+  * 9000c flakewm 启动器不再禁用 treeland_personalization 广播。
+    DTK Wayland 通过 personalization manager 判断 hasBlurWindow；禁用该
+    global 会使窗口模糊、圆角等能力检测失败。同步更新启动器副本与 README。
+
+ -- shenmo <shenmo@spark-app.store>  Sun, 29 Nov 2026 13:05:00 +0800
+
+gxde-hisi-9000c-gpu-compat (1.0.17) unstable; urgency=medium
+
+  * 9000c 会话启动器的 XDG_SESSION_DESKTOP 改为 GXDE（原 Deepin），
+    与 startflakewm / XDG_CURRENT_DESKTOP=GXDE 保持一致
+
+ -- shenmo <shenmo@spark-app.store>  Sun, 29 Nov 2026 12:50:00 +0800
+
+gxde-hisi-9000c-gpu-compat (1.0.16) unstable; urgency=medium
+
+  * shim 增加桌面 GL -> OpenGL ES 的 eglChooseConfig 兜底：hisi 只支持
+    GLES，Qt Quick / QtWebEngine 应用默认按桌面 GL 请求 EGLConfig，得到
+    0 个配置后窗口表面创建失败，表现为应用起不来或白屏（gxde-ai-see
+    的传送门是 QWidget 能起，chat 的 Qt Quick/WebEngine 视图白屏）。
+    第一次 eglChooseConfig 拿不到配置且请求含 EGL_OPENGL_BIT 时，自动
+    换成 EGL_OPENGL_ES2_BIT 重试；Mesa 等真正支持桌面 GL 的驱动第一次
+    就有配置，不会受影响。这样 Qt Quick 应用无需逐个改代码即可在
+    9000c 上走 hisi 硬件渲染。
+  * README 补充通用 Qt Quick 兼容说明。
+
+ -- shenmo <shenmo@spark-app.store>  Sun, 29 Nov 2026 00:10:00 +0800
+
+gxde-hisi-9000c-gpu-compat (1.0.15) unstable; urgency=medium
+
+  * shim 补齐 EGL 1.5 的 eglCreatePlatformWindowSurface /
+    eglCreatePlatformPixmapSurface：hisi 是 EGL 1.4，Qt 6.8 的
+    wayland-egl 客户端集成（libQt6WaylandEglClientHwIntegration）
+    直接链接标准 1.5 名字，缺符号时 Qt 报
+    "Failed to load client buffer integration: wayland-egl"，Qt Quick
+    整体退回软件渲染——GXDM 登录界面因此很卡。补齐后 Qt Wayland
+    客户端可正常走 hisi EGL；优先转发 EXT，缺失时把 EGLAttrib 列表
+    降级成 EGLint 调用 eglCreateWindowSurface/eglCreatePixmapSurface。
+  * README 补充 Qt/GXDM 硬件加速说明。
+
+ -- shenmo <shenmo@spark-app.store>  Sat, 28 Nov 2026 17:20:00 +0800
+
+gxde-hisi-9000c-gpu-compat (1.0.14) unstable; urgency=medium
+
+  * 适配 GXDE 25.6 起以 flakewm 取代 gxde-wlcom 成为默认合成器：
+    - 新增 /usr/bin/startflakewm_9000c（flakewm 的 /usr/bin/startflakewm
+      检测 9000c 内核后调用），沿用 hisi EGL/gbm + UOS libwayland 1.21
+      环境并 exec /usr/bin/flakewm -s /usr/bin/startdde；
+    - 不再导出 DISPLAY，并清理 WAYLAND_DISPLAY/WAYLAND_SOCKET，
+      避免 flakewm 的 backend autocreate 误选嵌套后端（DISPLAY 由
+      flakewm 在 Xwayland ready 后自行 setenv）；
+    - DDE_CURRENT_COMPOSITOR 改为 flakewm，QT_QPA_PLATFORM 显式设为
+      wayland，TLPM 开关改用 FLAKEWM_DONOT_BROADCAST_TLPM=ON 以沿用
+      旧 9000c 会话行为；
+    - Depends 由 gxde-wlcom 改为 flakewm + gxde-flake-session
+      (>= 3.0.6-gxde5，提供 9000c 跳转块)；
+    - postinst 默认 gxdm 会话迁移到 gxde-flakewm.desktop，只迁移未设置
+      或旧 gxde-wlcom/deepin 默认，保留用户手动选择的其他会话，并放置
+      gxdm 自己的一次性迁移标记作为兜底；
+    - 保留 startgxde_wlcom_9000c 作为 gxde-wlcom 旧会话的兼容启动器；
+    - shim 新增 wl_proxy_get_queue：flakewm 链接的 wayland 1.23 客户端
+      库导出该符号，UOS 1.21 没有，补齐可避免 nested 后端 / 新版客户端
+      因未定义符号崩溃。
+
+ -- shenmo <shenmo@spark-app.store>  Sat, 28 Nov 2026 16:20:00 +0800
+
 gxde-hisi-9000c-gpu-compat (1.0.13) unstable; urgency=medium
 
   * 新增 /usr/local/bin/firefox 启动劫持：只 unset LD_LIBRARY_PATH、
