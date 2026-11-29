@@ -16,7 +16,7 @@
 # ============================================================
 export PATH=$PATH:/sbin
 export XDG_SESSION_TYPE=wayland
-export XDG_SESSION_DESKTOP=Deepin
+export XDG_SESSION_DESKTOP=GXDE
 export DDE_CURRENT_COMPOSITOR=flakewm
 # 沿用 gxde-wlcom 时代 9000c 会话的行为：不广播 treeland_personalization，
 # 让 DTK 客户端回退到默认外观，避免 hisi 环境下的特效/壁纸路径出问题。

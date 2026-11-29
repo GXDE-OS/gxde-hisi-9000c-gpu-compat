@@ -17,7 +17,7 @@
 # ============================================================
 export PATH=$PATH:/sbin
 export XDG_SESSION_TYPE=wayland
-export XDG_SESSION_DESKTOP=Deepin
+export XDG_SESSION_DESKTOP=GXDE
 export DDE_CURRENT_COMPOSITOR=GXWM
 export GXWM_DONOT_BROADCAST_TLPM=ON
 export KYWC_USE_LAYOUT_MANAGER=1

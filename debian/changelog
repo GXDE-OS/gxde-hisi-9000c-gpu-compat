@@ -1,3 +1,10 @@
+gxde-hisi-9000c-gpu-compat (1.0.17) unstable; urgency=medium
+
+  * 9000c 会话启动器的 XDG_SESSION_DESKTOP 改为 GXDE（原 Deepin），
+    与 startflakewm / XDG_CURRENT_DESKTOP=GXDE 保持一致
+
+ -- shenmo <shenmo@spark-app.store>  Sun, 29 Nov 2026 12:50:00 +0800
+
 gxde-hisi-9000c-gpu-compat (1.0.16) unstable; urgency=medium
 
   * shim 增加桌面 GL -> OpenGL ES 的 eglChooseConfig 兜底：hisi 只支持
