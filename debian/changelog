@@ -1,3 +1,16 @@
+gxde-hisi-9000c-gpu-compat (1.0.22) unstable; urgency=medium
+
+  * 修复 1.0.20/1.0.21 在 DTK 布局已对齐的机器上默认关闭 TLPM，导致
+    gxde-terminal 等窗口的背景透明/模糊失效（43f6dae 的回归）。
+  * startflakewm_9000c 改为探测 DTK 库的 TLPM 布局（与 flakewm 使用同一
+    标记 treeland_personalization_wallpaper_context_v1）：
+    - 全部 0.5.8 / 全部 0.5.9 -> 开启广播，恢复模糊/圆角/终端透明；
+    - 混装 -> 关闭广播，回退默认外观，保证会话能启动。
+  * 本机实测 libdtkgui 6.7.44 与 libdtk6gui 6.0.48 都是 0.5.9，探测为 059。
+  * 保留 GXDE_9000C_TLPM=off|058|059|on 覆盖。
+
+ -- shenmo <shenmo@spark-app.store>  Fri, 04 Dec 2026 02:05:00 +0800
+
 gxde-hisi-9000c-gpu-compat (1.0.21) unstable; urgency=medium
 
   * 会话内统一使用系统 libwayland 1.26：不再随包安装/注入 UOS

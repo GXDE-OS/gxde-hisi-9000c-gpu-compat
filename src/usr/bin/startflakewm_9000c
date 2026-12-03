@@ -18,27 +18,41 @@ export PATH=$PATH:/sbin
 export XDG_SESSION_TYPE=wayland
 export XDG_SESSION_DESKTOP=GXDE
 export DDE_CURRENT_COMPOSITOR=flakewm
-# === Treeland personalization（TLPM）：默认不广播 ===
-# flakewm 一次只能服务一种 TLPM 线协议布局：它扫描 libdtk6gui / libdtkgui，只要
-# 有库还带着 treeland_personalization_wallpaper_context_v1（0.5.8 布局）就按
-# 0.5.8 服务。本机是混装：libdtkgui（DTK5 5.7.43）还是 0.5.8，libdtk6gui
-# （6.0.48-gxde）已经按 0.5.9 重编。0.5.8 布局下，0.5.9 的 DTK6 客户端
-# （gxde-dock、gxde-desktop-panel、gxde-ai-see……）起不来：没有壁纸也没有任务栏，
-# 看上去就是“flakewm 会话黑屏”（startdde 日志里 gxde-dock /
-# gxde-desktop-panel "exit status 255"）。wlcom 会话一直正常，正是因为
-# startgxde_wlcom_9000c 设了 GXWM_DONOT_BROADCAST_TLPM=ON。
+# === Treeland personalization（TLPM）===
+# flakewm 一次只能服务一种 TLPM 线协议布局：它扫描 libdtk6gui / libdtkgui，
+# 只要库还带 treeland_personalization_wallpaper_context_v1（0.5.8 标记）就按
+# 0.5.8 服务；0.5.9 的客户端在 0.5.8 下会起不来（没有壁纸/任务栏 = 黑屏）。
 #
-# 所以这里与 wlcom 保持一致：默认关掉广播，客户端回退到自己的默认外观（没有模糊/
-# 圆角，但会话可用）。等 DTK 统一到 0.5.9（DTK5 的 libdtkgui 也按新协议重编）后
-# 再把默认值改成 on / 059。临时想试某种布局：
-#   GXDE_9000C_TLPM=059 startflakewm_9000c   # 强制 0.5.9 布局
-#   GXDE_9000C_TLPM=058 startflakewm_9000c   # 强制 0.5.8 布局
-#   GXDE_9000C_TLPM=on  startflakewm_9000c   # 让 flakewm 自己探测
-case "${GXDE_9000C_TLPM:-off}" in
+# 这里用与 flakewm 相同的标记探测：
+#   - 全部 0.5.8 / 全部 0.5.9 -> 开启广播（恢复模糊、圆角、终端透明）
+#   - 混装                    -> 关闭广播（回退默认外观，保证能进桌面）
+#   - 没有 DTK                -> 开启，让 flakewm 按协议包自行判断
+# 覆盖：GXDE_9000C_TLPM=off|058|059|on
+tlpm_layout() {
+    local total=0 with=0 f
+    for f in /usr/lib/libdtk6gui.so.* /usr/lib/*/libdtk6gui.so.* \
+             /usr/lib/libdtkgui.so.* /usr/lib/*/libdtkgui.so.*; do
+        [ -f "$f" ] || continue
+        total=$((total + 1))
+        if grep -aq 'treeland_personalization_wallpaper_context_v1' "$f" 2>/dev/null; then
+            with=$((with + 1))
+        fi
+    done
+    if [ "$total" -eq 0 ]; then echo unknown
+    elif [ "$with" -eq 0 ]; then echo 059
+    elif [ "$with" -eq "$total" ]; then echo 058
+    else echo mixed
+    fi
+}
+case "${GXDE_9000C_TLPM:-auto}" in
     058|0.5.8) unset FLAKEWM_DONOT_BROADCAST_TLPM; export FLAKEWM_PERSONALIZATION=058 ;;
     059|0.5.9) unset FLAKEWM_DONOT_BROADCAST_TLPM; export FLAKEWM_PERSONALIZATION=059 ;;
     on|probe)  unset FLAKEWM_DONOT_BROADCAST_TLPM ;;
-    *)         export FLAKEWM_DONOT_BROADCAST_TLPM=TRUE ;;
+    off|0)     export FLAKEWM_DONOT_BROADCAST_TLPM=TRUE ;;
+    auto|*)    case "$(tlpm_layout)" in
+                   mixed) export FLAKEWM_DONOT_BROADCAST_TLPM=TRUE ;;
+                   *)     unset FLAKEWM_DONOT_BROADCAST_TLPM ;;
+               esac ;;
 esac
 export KYWC_USE_LAYOUT_MANAGER=1
 # startflakewm 已经导出 wayland；这里兜底手工从 TTY 启动的情况。

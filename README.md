@@ -193,28 +193,25 @@ startgxde_wlcom_9000c
 |---|---|---|---|
 | `DDE_CURRENT_COMPOSITOR` | `GXWM` | `flakewm` | DDE 据此判断合成器 |
 | `GXWM_DONOT_BROADCAST_TLPM` | `ON` | — | wlcom 的 TLPM 开关 |
-| `FLAKEWM_DONOT_BROADCAST_TLPM` | — | `TRUE` | flakewm 的 TLPM 开关；默认关掉广播，理由见下 |
+| `FLAKEWM_DONOT_BROADCAST_TLPM` | — | 仅混装时 `TRUE` | flakewm 的 TLPM 开关；启动器按 DTK 布局自动探测 |
 | `QT_QPA_PLATFORM` | unset | `wayland` | startflakewm 已设置，启动器兜底 |
 | `DISPLAY` | 预先 `:0` | **不导出** | flakewm 在 Xwayland ready 后自己 `setenv` |
 | `WAYLAND_DISPLAY` | 可能残留 | **unset** | 否则 flakewm 误选嵌套后端 |
 
-9000C 的 flakewm 启动器默认导出 `FLAKEWM_DONOT_BROADCAST_TLPM=TRUE`，即**不**广播
-`treeland_personalization_manager_v1`，与 wlcom 会话的 `GXWM_DONOT_BROADCAST_TLPM=ON`
-保持一致。
+flakewm 一次只能服务一种 TLPM 线协议布局——它扫描 `libdtk6gui` / `libdtkgui`，
+只要有库还带着 `treeland_personalization_wallpaper_context_v1`（0.5.8 标记）就按
+0.5.8 服务。DTK 混装时 0.5.9 客户端（`gxde-dock`、`gxde-desktop-panel`、
+`gxde-ai-see` 等）起不来：既没有壁纸也没有任务栏，表现就是**登录后黑屏**
+（startdde 日志里 `gxde-dock / gxde-desktop-panel "exit status 255"`）。
 
-原因：flakewm 一次只能服务一种 TLPM 线协议布局——它扫描 `libdtk6gui` / `libdtkgui`，
-只要有库还带着 `treeland_personalization_wallpaper_context_v1`（0.5.8 布局）就按 0.5.8
-服务。DTK 混装时（如本机 DTK5 的 `libdtkgui 5.7.43` 仍是 0.5.8，DTK6 的
-`libdtk6gui 6.0.48-gxde` 已按 0.5.9 重编），只能二选一，结果就是重新按 0.5.9 编译的
-DTK6 客户端（`gxde-dock`、`gxde-desktop-panel`、`gxde-ai-see` 等）起不来：既没有壁纸
-也没有任务栏，表现就是**登录 flakewm 后黑屏**（startdde 日志里
-`gxde-dock / gxde-desktop-panel "exit status 255"`）。关掉广播后所有客户端回退到自己的
-默认外观，会话可用，代价是窗口模糊、圆角、自定义标题栏这些 `hasBlurWindow()` /
-`hasNoTitlebar()` 能力报告为不可用。
+`startflakewm_9000c` 现在用与 flakewm 相同的标记探测：
+- 全部 0.5.8 / 全部 0.5.9 → 广播 TLPM，DTK 能拿到 `hasBlurWindow()` /
+  `hasNoTitlebar()`，窗口模糊、圆角、终端透明正常工作；
+- 混装 → 关闭广播，所有客户端回退默认外观，会话仍可启动（但没有模糊/圆角）；
+- 没有 DTK（chroot 等）→ 让 flakewm 按协议包自行判断。
 
-等 DTK 统一到 0.5.9（DTK5 的 libdtkgui 也按新协议重编，`libdtk6gui`/`libdtkgui` 都不再
-带 wallpaper context）后，可以用 `GXDE_9000C_TLPM=on`（让 flakewm 自己探测）或
-`GXDE_9000C_TLPM=059`（强制 0.5.9）恢复特效；`GXDE_9000C_TLPM=058` 则用于反方向排查。
+临时强制：`GXDE_9000C_TLPM=off|058|059|on`。flakewm 只在启动时决定布局，
+改完必须重新登录会话。
 
 ### GXDM 默认登录会话
 
@@ -384,10 +381,11 @@ CI（`.github/workflows/building.yml`）在推送 tag 时自动构建。
       （说明合成器没崩，是桌面程序起不来）
     - 混装检查：
       `strings -a /usr/lib/aarch64-linux-gnu/libdtkgui.so.*   | grep -c treeland_personalization_wallpaper_context_v1`
-      → >0（本机 32）表示 DTK5 还是 0.5.8；
+      → >0 表示 DTK5 还是 0.5.8；=0 表示也已按 0.5.9 重编；
       `strings -a /usr/lib/aarch64-linux-gnu/libdtk6gui.so.*  | grep -c treeland_personalization_wallpaper_context_v1`
       → 0 表示 DTK6 已经是 0.5.9。
-    处理：启动器默认 `FLAKEWM_DONOT_BROADCAST_TLPM=TRUE`（与 wlcom 的
-    `GXWM_DONOT_BROADCAST_TLPM=ON` 一致，会话可用但没有模糊/圆角）；
-    `GXDE_9000C_TLPM=059/058/on` 可覆盖。根治是把 DTK5 的 libdtkgui 也按 0.5.9
-    重编，之后默认改成 `on`。flakewm 只在**启动时**决定布局，改完必须重新登录会话。
+    处理：`startflakewm_9000c` 现在按与 flakewm 相同的标记探测：
+    全部 0.5.9 / 全部 0.5.8 → 开启广播；混装 → 关闭广播（可进桌面但无模糊/
+    圆角）。可用 `GXDE_9000C_TLPM=off|058|059|on` 覆盖。
+    本机（libdtkgui 6.7.44 + libdtk6gui 6.0.48）均已是 0.5.9，探测结果 059。
+    flakewm 只在**启动时**决定布局，改完必须重新登录会话。
