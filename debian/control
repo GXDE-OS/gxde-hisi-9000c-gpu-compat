@@ -42,15 +42,12 @@ Description: HiSilicon (Kirin 9000c) GPU compatibility layer for GXDE
     kernel is detected
   - startgxde_wlcom_9000c, the same launcher for the legacy
     gxde-wlcom session (kept for one release)
-  - UOS libwayland 1.21 client/cursor libraries (the hisi driver was
-    built against them; Debian's 1.23 lacks wl_proxy_ref & co.). Its
-    libffi NEEDED is retargeted from libffi.so.6 to libffi.so.8 at build
-    time so it cannot shadow the libffi 3.4 used by PyGObject/gjs
-    (that collision segfaults every GTK / Python-GI app in the session)
+  - system libwayland-client 1.26 for every process; the only UOS-only
+    symbols the hisi driver needs (wl_proxy_ref / wl_proxy_unref /
+    wl_proxy_get_refcount) are provided by libhisi_gbm_shim.so
   - libhisi_gbm_shim.so LD_PRELOAD shim (eglGetPlatformDisplay and
     EGL 1.5 platform-surface entry points for Qt,
     gbm_bo_create_with_modifiers2/gbm_bo_get_fd_for_plane for Xwayland,
-    wl_proxy_get_queue for flakewm, and a corrected
-    wl_surface_interface fixing Qt6 "no event 2")
+    plus the UOS wl_proxy_ref/unref/get_refcount ABI shims)
   - xwayland-mesa wrapper so Xwayland uses Mesa instead of the hisi GL
  .

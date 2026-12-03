@@ -1,3 +1,39 @@
+gxde-hisi-9000c-gpu-compat (1.0.21) unstable; urgency=medium
+
+  * 会话内统一使用系统 libwayland 1.26：不再随包安装/注入 UOS
+    libwayland-client 1.21 客户端与光标库，server-egl 只保留 hisi
+    EGL/GLESv2/gbm/wayland-egl。9000c 独有的「客户端 1.21 + 服务端
+    1.26」混用由此消除。
+  * hisi libGFX_hisi 需要的 UOS 扩展 wl_proxy_ref / wl_proxy_unref /
+    wl_proxy_get_refcount 改由 libhisi_gbm_shim.so 提供（直接操作真实
+    struct wl_proxy，flags@40 / refcount@44，语义按 UOS 1.21 反汇编）。
+  * shim 删除已不再需要的数据拦截与兼容函数：wl_surface_interface
+    v5→v6 补丁、wl_proxy_get_queue、wl_display_create_queue_with_name
+    （系统 1.26 原生提供）。
+  * 移除 debian/rules 中 UOS 1.21 的 libffi NEEDED 改写。
+  * 硬件加速实测通过：QSG_INFO 报告 OpenGL RENDERER Maleoon 910。
+  * 注意：本改动不声称修复 gxde-ai-see 汉堡菜单崩溃；该问题在 1.26
+    单版本下仍可复现，另行排查。
+
+ -- shenmo <shenmo@spark-app.store>  Fri, 04 Dec 2026 01:55:00 +0800
+
+gxde-hisi-9000c-gpu-compat (1.0.20) unstable; urgency=medium
+
+  * 修复 9000c 登录 flakewm 会话后黑屏（没有壁纸、没有任务栏）。根因是 1.0.18
+    取消了 FLAKEWM_DONOT_BROADCAST_TLPM：flakewm 一次只能服务一种 treeland
+    personalization 线协议布局，它按 DTK 库探测，混装时按 0.5.8 服务；本机
+    libdtkgui（DTK5 5.7.43）还是 0.5.8、libdtk6gui（6.0.48-gxde）已按 0.5.9
+    重编，于是 0.5.9 的 DTK6 客户端（gxde-dock、gxde-desktop-panel、
+    gxde-ai-see）起不来，表现就是黑屏（startdde 里 exit status 255）。
+    wlcom 会话一直正常，正是因为 startgxde_wlcom_9000c 设了
+    GXWM_DONOT_BROADCAST_TLPM=ON。
+  * 启动器默认导出 FLAKEWM_DONOT_BROADCAST_TLPM=TRUE（与 wlcom 一致，会话
+    可用，暂时没有模糊/圆角）；新增 GXDE_9000C_TLPM=off|058|059|on 覆盖，
+    等 DTK 统一到 0.5.9 后改回 on 即可恢复特效。
+  * README 更新 TLPM 说明并新增维护注意事项第 18 条（含黑屏判断链）。
+
+ -- shenmo <shenmo@spark-app.store>  Sun, 29 Nov 2026 19:05:00 +0800
+
 gxde-hisi-9000c-gpu-compat (1.0.19) unstable; urgency=medium
 
   * 修复 hisi 会话下所有 GTK / Python-GI 应用段错误打不开（wowtype-config

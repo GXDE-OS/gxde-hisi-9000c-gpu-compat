@@ -26,10 +26,12 @@
 
 这两套驱动都不是为 Debian/GXDE 生态写的，用户态仍有几个硬缺口：
 
-- hisi 驱动是按 UOS 的 **libwayland 1.21** 编译的，引用
-  `wl_proxy_ref` / `wl_proxy_unref` / `wl_proxy_get_refcount`；Debian 的
-  libwayland 1.23 没有这些符号。hisi libEGL 又带 `BIND_NOW`，符号必须
-  在加载时全部解析，所以 hisi 环境必须使用本包携带的 UOS 1.21 库。
+- hisi 驱动是按 UOS 的 **libwayland 1.21** 编译的，引用 UOS 扩展
+  `wl_proxy_ref` / `wl_proxy_unref` / `wl_proxy_get_refcount`；上游/Debian
+  的 libwayland 1.26 没有这些符号，而 hisi libEGL 带 `BIND_NOW`，加载时
+  必须全部解析。1.0.21 起**不再把 UOS 1.21 注入会话**：所有进程使用系统
+  libwayland 1.26，这 3 个符号由 `libhisi_gbm_shim.so` 直接按真实
+  `struct wl_proxy` 布局实现（flags@40 / refcount@44）。
 - hisi **不导出标准 `eglGetPlatformDisplay`**，只有 `eglGetPlatformDisplayEXT`
   （通过 `eglGetProcAddress` 获取），且 `eglGetDisplay(gbm_device)` 直接
   `EGL_BAD_DISPLAY`。flakewm 的服务端 EGL 恰好直接走
@@ -86,10 +88,11 @@ flakewm 自身也已内置了 9000c 相关处理（不是本包重复实现）�
 > 不要轻易推翻，除非你能在真实 9000c 设备上复现并验证。
 
 1. **libwayland 符号缺口**：hisi 驱动是按 UOS 的 libwayland 1.21 编译的，调用了
-   Debian 1.23 没有的 `wl_proxy_ref` / `wl_proxy_unref` / `wl_proxy_get_refcount`。
-   最初做了符号补丁 `libhisi_wl_shim.so`（`LD_PRELOAD` 拦截这三个符号）——驱动能
-   加载了，但**假 refcount 外部表导致客户端段错误**，方案废弃。正确做法就是本包
-   直接把 UOS 1.21 的 `libwayland-client/cursor` 库带进来，让 hisi 环境用真库。
+   上游没有的 `wl_proxy_ref` / `wl_proxy_unref` / `wl_proxy_get_refcount`。
+   曾用外部 refcount 表实现，导致客户端段错误；1.0.19 改为整包携带 UOS 1.21。
+   1.0.21 起改为：**所有进程只用系统 1.26**，shim 直接操作真实
+   `struct wl_proxy` 的 refcount 字段（与 UOS 1.21 反汇编语义一致），
+   不再有 1.21/1.26 混用。
 
 2. **服务端 EGL 平台不兼容（已被后来的合成器绕过）**：hisi libEGL 没有标准
    `eglGetPlatformDisplay`，`eglGetDisplay(gbm_device)` 也直接 `EGL_BAD_DISPLAY`。
@@ -118,21 +121,14 @@ flakewm 自身也已内置了 9000c 相关处理（不是本包重复实现）�
 
 5. **客户端兼容补丁（本包的核心内容）**：即便服务端跑通，桌面上还有两类客户端
    问题需要 `libhisi_gbm_shim.so` 处理：
-   - Qt6 绑 `wl_compositor` v6，而 UOS 1.21 的 `wl_surface_interface` 是 v5
-     表，合成器下发 v6 事件时 libwayland 报
-     `interface 'wl_surface' has no event 2`。通过 **数据符号拦截**重新导出
-     `wl_surface_interface`（version=6、补上 `preferred_buffer_scale` /
-     `preferred_buffer_transform` 两个事件）。flakewm 的 `wl_compositor`
-     仍是 v6，所以这个补丁继续需要。
+   - `wl_surface_interface` v5→v6 补丁和 `wl_proxy_get_queue` /
+     `wl_display_create_queue_with_name` 兼容函数在 1.0.21 已删除：
+     系统 libwayland 1.26 原生就是 v6 接口并提供这两个函数。
    - Qt5 wayland-egl 插件直接链接标准 `eglGetPlatformDisplay`，hisi 只有
      `eglGetPlatformDisplayEXT`（需 `eglGetProcAddress`），shim 负责转发。
    - Xwayland/glamor 需要的 `gbm_bo_create_with_modifiers2` /
      `gbm_bo_get_fd_for_plane` 由 shim 转发到旧版接口；hisi gbm 的 modifier
      顺序坑也在这里修（详见 shim 注释）。
-   - **`wl_proxy_get_queue`**：flakewm 链接的 wayland 1.23 客户端库导出这个
-     符号，UOS 1.21 没有。flakewm 没有开 `BIND_NOW`，正常 DRM 会话不会走到
-     nested 后端里引用它的代码，所以不补也能启动；但 shim 会进入所有客户端，
-     补上可避免 nested 会话 / 新版客户端在调用时因未定义符号崩溃。
 
 6. **命名与迁移**：会话启动器最初叫 `startgxde_wlcom_hisi9000c`，后按统一
    命名改为 `startgxde_wlcom_9000c`（gxde-wlcom 侧对应 `2.1.6-gxde5`）。
@@ -151,8 +147,7 @@ flakewm 自身也已内置了 9000c 相关处理（不是本包重复实现）�
 /usr/bin/startgxde_wlcom_9000c                  # gxde-wlcom 旧会话兼容启动器（保留）
 /usr/lib/gxde-hisi-9000c-gpu-compat/
 ├── libhisi_gbm_shim.so                         # LD_PRELOAD 兼容 shim（构建时编译）
-├── libwayland-client.so.0.21.0                 # UOS libwayland 1.21（真实 refcount）
-├── libwayland-cursor.so.0.21.0
+│                                               # 含 UOS wl_proxy_ref/unref/get_refcount
 ├── xwayland-mesa                               # Xwayland 剥离 hisi 环境、走系统 Mesa
 └── hisi_gbm_shim.c                             # shim 源码
 ```
@@ -168,7 +163,7 @@ gxdm（默认会话已迁移到 gxde-flakewm.desktop）
             └─ 否 → 原流程: exec /usr/bin/flakewm -s /usr/bin/startdde
 
 startflakewm_9000c
-  ├─ LD_LIBRARY_PATH=$HISI_DIR/server-egl      # hisi EGL/gbm/GLESv2 + UOS libwayland 1.21
+  ├─ LD_LIBRARY_PATH=$HISI_DIR/server-egl      # 仅 hisi EGL/gbm/GLESv2；libwayland 用系统 1.26
   ├─ LD_PRELOAD=$HISI_DIR/libhisi_gbm_shim.so
   ├─ unset WAYLAND_DISPLAY/WAYLAND_SOCKET/DISPLAY
   ├─ WLR_BACKENDS=drm,libinput                  # 防 flakewm 的 backend autocreate
@@ -197,17 +192,29 @@ startgxde_wlcom_9000c
 | 变量 | 旧会话 | 新会话 | 说明 |
 |---|---|---|---|
 | `DDE_CURRENT_COMPOSITOR` | `GXWM` | `flakewm` | DDE 据此判断合成器 |
-| `GXWM_DONOT_BROADCAST_TLPM` | `ON` | — | flakewm 改名为 `FLAKEWM_DONOT_BROADCAST_TLPM` |
-| `FLAKEWM_DONOT_BROADCAST_TLPM` | — | unset | 正常广播 treeland personalization；DTK 依赖此协议检测 Wayland 窗口效果 |
+| `GXWM_DONOT_BROADCAST_TLPM` | `ON` | — | wlcom 的 TLPM 开关 |
+| `FLAKEWM_DONOT_BROADCAST_TLPM` | — | `TRUE` | flakewm 的 TLPM 开关；默认关掉广播，理由见下 |
 | `QT_QPA_PLATFORM` | unset | `wayland` | startflakewm 已设置，启动器兜底 |
 | `DISPLAY` | 预先 `:0` | **不导出** | flakewm 在 Xwayland ready 后自己 `setenv` |
 | `WAYLAND_DISPLAY` | 可能残留 | **unset** | 否则 flakewm 误选嵌套后端 |
 
-9000C 启动器默认不设置 `FLAKEWM_DONOT_BROADCAST_TLPM`，因此 flakewm 会正常广播
-`treeland_personalization_manager_v1`。DTK Wayland 分支用该 global 的存在状态作为
-`hasBlurWindow()` / `hasNoTitlebar()` 能力依据；禁用它会令窗口模糊、圆角和自定义标题栏
-能力报告为不可用。仅在 personalization 协议导致桌面无法启动时，才应临时设置
-`FLAKEWM_DONOT_BROADCAST_TLPM=ON` 作为降级救援。
+9000C 的 flakewm 启动器默认导出 `FLAKEWM_DONOT_BROADCAST_TLPM=TRUE`，即**不**广播
+`treeland_personalization_manager_v1`，与 wlcom 会话的 `GXWM_DONOT_BROADCAST_TLPM=ON`
+保持一致。
+
+原因：flakewm 一次只能服务一种 TLPM 线协议布局——它扫描 `libdtk6gui` / `libdtkgui`，
+只要有库还带着 `treeland_personalization_wallpaper_context_v1`（0.5.8 布局）就按 0.5.8
+服务。DTK 混装时（如本机 DTK5 的 `libdtkgui 5.7.43` 仍是 0.5.8，DTK6 的
+`libdtk6gui 6.0.48-gxde` 已按 0.5.9 重编），只能二选一，结果就是重新按 0.5.9 编译的
+DTK6 客户端（`gxde-dock`、`gxde-desktop-panel`、`gxde-ai-see` 等）起不来：既没有壁纸
+也没有任务栏，表现就是**登录 flakewm 后黑屏**（startdde 日志里
+`gxde-dock / gxde-desktop-panel "exit status 255"`）。关掉广播后所有客户端回退到自己的
+默认外观，会话可用，代价是窗口模糊、圆角、自定义标题栏这些 `hasBlurWindow()` /
+`hasNoTitlebar()` 能力报告为不可用。
+
+等 DTK 统一到 0.5.9（DTK5 的 libdtkgui 也按新协议重编，`libdtk6gui`/`libdtkgui` 都不再
+带 wallpaper context）后，可以用 `GXDE_9000C_TLPM=on`（让 flakewm 自己探测）或
+`GXDE_9000C_TLPM=059`（强制 0.5.9）恢复特效；`GXDE_9000C_TLPM=058` 则用于反方向排查。
 
 ### GXDM 默认登录会话
 
@@ -253,8 +260,8 @@ CI（`.github/workflows/building.yml`）在推送 tag 时自动构建。
 1. **`server-egl/` 已随包提供**，符号链接指向系统路径：
    - `libEGL.so[.1]` / `libgbm.so[.1]` / `libGLESv2.so[.2]` / `libwayland-egl.so[.1]`
      → `/usr/lib/aarch64-linux-gnu/libGFX_hisi.so.0.8.0`
-   - `libwayland-client.so[.0]` / `libwayland-cursor.so[.0]`
-     → `/usr/lib/gxde-hisi-9000c-gpu-compat/libwayland-client.so.0.21.0` 等
+   - 1.0.21 起 server-egl **不再提供** `libwayland-client` / `libwayland-cursor`；
+     它们由系统 `libwayland-client0` / `libwayland-cursor0` 提供（1.26）。
    源树里按绝对路径（`/usr/lib/...`）书写，便于阅读；debhelper 打包时会把
    它们规范化为相对链接（例如 `../../aarch64-linux-gnu/libGFX_hisi.so.0.8.0`），
    解析结果与绝对路径一致，这是正常现象。⚠ 不要把它们指向开发机的
@@ -294,8 +301,10 @@ CI（`.github/workflows/building.yml`）在推送 tag 时自动构建。
    （`gxde-wlcom` 的 `data/startgxde_wlcom`）同样保持。改名时两处一起改，
    并同步 `debian/control` 的版本依赖描述。
 
-8. **`libhisi_wl_shim.so`（旧符号 shim）已废弃**，不要再回退到它：假 refcount 会
-   让客户端段错误。libwayland 1.23 缺符号的问题今后一直靠 UOS 1.21 库解决。
+8. **不要回退到「整包携带 UOS libwayland 1.21」的方案**。1.0.21 已验证：
+   系统 1.26 + shim 的 refcount 实现即可让 hisi `libGFX_hisi`（BIND_NOW）
+   正常加载，`QSG_INFO` 实测 `RENDERER: Maleoon 910`。旧的
+   `libhisi_wl_shim.so` 外部 refcount 表仍不可用。
 
 9. **shim 是构建时编译的**：`libhisi_gbm_shim.so` 由 `debian/rules` 从
    `hisi_gbm_shim.c` 编译生成。改动 shim 源码后必须重新 `./build.sh`，不要手工
@@ -354,19 +363,31 @@ CI（`.github/workflows/building.yml`）在推送 tag 时自动构建。
     `/etc/gxdm.conf` 或给包加 gxdm 硬依赖：本包在未装显示管理器的环境下
     也允许安装，postinst 检测到 `/usr/bin/gxdm` 不存在时会跳过。
 
-17. **UOS libwayland 的 `NEEDED: libffi.so.6` 在打包时改写成 `libffi.so.8`**
-    （见 `debian/rules` 的 `override_dh_install`），**不要“还原”成原始二进制**。
-    UOS 1.21 的 libwayland 用 libffi 实现事件分发 trampoline，二进制里写死
-    `libffi.so.6`（libffi 3.2）。它在 hisi 会话里是全进程的
-    `libwayland-client.so.0`，于是 libffi 3.2 会先于 libffi 3.4
-    （`libffi.so.8`，PyGObject / gjs / libgirepository 链接的那份）进入全局
-    符号作用域，把 `ffi_prep_cif` / `ffi_call` / `ffi_type_*` 全部截走：
-    GI 按 3.4 的 `ffi_cif` 布局调进 3.2 的 `ffi_call_SYSV` 后必然段错误，
-    表现为**所有 GTK / Python-GI 应用打不开**（`wowtype-config`、各种
-    gnome/gtk 设置工具，终端里只看到“段错误（核心已转储）”）。两个 soname
-    等长，按字节改写后进程里只剩一份 libffi 3.4，wayland 的 ffi 分发和 GI
-    共用同一实现（已用 `wl_display_roundtrip` 回调分发验证）。判断方法：
-    `LD_PRELOAD=/lib/aarch64-linux-gnu/libffi.so.6 python3 -c "from gi.repository import GObject"`
-    能稳定复现段错误；`grep libffi /proc/<pid>/maps` 同时出现 `.so.6` 和
-    `.so.8` 就是中招了。**不要再改回依赖 `libffi6`**——全系统已无其它库
-    引用它（`apt-cache rdepends libffi6` 只剩本包）。
+17. **（历史）UOS libwayland 1.21 的 `NEEDED: libffi.so.6` 改写**：
+    1.0.19~1.0.20 曾需要把 1.21 库的 libffi NEEDED 从 `.so.6` 改成 `.so.8`，
+    避免 libffi 3.2 抢 GI 的符号导致 GTK / Python-GI 段错误。1.0.21 起会话里
+    不再有 UOS 1.21，`debian/rules` 里对应的改写块已删除；这条只留作历史记录。
+    判断是否还在旧方案：`grep libwayland-client /proc/<pid>/maps` 若出现
+    `libwayland-client.so.0.21.0` 就说明没有升级到 1.0.21。
+
+18. **flakewm 登录后黑屏 = TLPM 布局混装，不是合成器本身崩了**（2026-11-29 踩过）。
+    flakewm 启动时按 DTK 库探测 treeland personalization 的线协议布局（0.5.8 带
+    `get_wallpaper_context`，0.5.9 没有），**一次只能服务一种**；探测到混装时它会
+    按 0.5.8 服务并打日志：
+    `DTK libraries disagree, 2 of 4 still reference the wallpaper context. Serving 0.5.8`
+    → 0.5.9 的 DTK6 客户端起不来，桌面没有壁纸和任务栏 = 黑屏。
+    判断链：
+    - `sudo journalctl -b | grep -A2 'DTK libraries disagree'`（gxdm-helper-start-wayland
+      会转发 flakewm 的日志，但**只转发 greeter 的**，用户会话的 flakewm 输出不落盘）
+    - startdde 日志里 `/usr/bin/gxde-dock` / `/usr/bin/gxde-desktop-panel`
+      `failed: exit status 255`，且 `systemd-coredump` 里没有 flakewm 的 core
+      （说明合成器没崩，是桌面程序起不来）
+    - 混装检查：
+      `strings -a /usr/lib/aarch64-linux-gnu/libdtkgui.so.*   | grep -c treeland_personalization_wallpaper_context_v1`
+      → >0（本机 32）表示 DTK5 还是 0.5.8；
+      `strings -a /usr/lib/aarch64-linux-gnu/libdtk6gui.so.*  | grep -c treeland_personalization_wallpaper_context_v1`
+      → 0 表示 DTK6 已经是 0.5.9。
+    处理：启动器默认 `FLAKEWM_DONOT_BROADCAST_TLPM=TRUE`（与 wlcom 的
+    `GXWM_DONOT_BROADCAST_TLPM=ON` 一致，会话可用但没有模糊/圆角）；
+    `GXDE_9000C_TLPM=059/058/on` 可覆盖。根治是把 DTK5 的 libdtkgui 也按 0.5.9
+    重编，之后默认改成 `on`。flakewm 只在**启动时**决定布局，改完必须重新登录会话。

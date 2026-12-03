@@ -19,6 +19,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdarg.h>
+#include <stdlib.h>
 
 struct gbm_device;
 struct gbm_bo;
@@ -322,140 +323,45 @@ EGLBoolean eglChooseConfig(EGLDisplay dpy, const EGLint *attrib_list,
 }
 
 /* ------------------------------------------------------------------ */
-/* Wayland 1.23 API 缺失补丁: wl_display_create_queue_with_name.      */
-/* Mesa 的 libEGL_mesa / libvulkan_lvp（软件 Vulkan）按 wayland 1.23  */
-/* 编译，引用此符号；UOS 1.21 没有。真实实现：转发到                  */
-/* wl_display_create_queue（name 参数仅用于调试，可忽略）。           */
+/* UOS libwayland extensions used by libGFX_hisi (Maleoon 910).       */
+/*                                                                    */
+/* wl_proxy_ref / wl_proxy_unref / wl_proxy_get_refcount are UOS     */
+/* patches (not upstream); system libwayland 1.26 has no such        */
+/* symbols, but libGFX_hisi imports them.  The struct layout is the   */
+/* same as UOS 1.21 / upstream 1.26 (flags@40, refcount@44), and the  */
+/* semantics below match the UOS 1.21 binary.                        */
 /* ------------------------------------------------------------------ */
-struct wl_event_queue *wl_display_create_queue_with_name(void *display,
-                                                         const char *name)
-{
-    struct wl_event_queue *(*real_fn)(void *);
-    real_fn = (struct wl_event_queue *(*)(void *))
-              dlsym(RTLD_NEXT, "wl_display_create_queue");
-    if (real_fn)
-        return real_fn(display);
-    return NULL;
-}
-
-/* ------------------------------------------------------------------ */
-/* Wayland 1.23 API 缺失补丁: wl_proxy_get_queue.                     */
-/*                                                                     */
-/* flakewm 的 vendored wlroots wayland（nested）后端引用了 wayland    */
-/* 1.22+ 才导出的 wl_proxy_get_queue；UOS 1.21 没有。flakewm 没有开   */
-/* BIND_NOW，正常 DRM 会话不会调用到 nested 后端，所以不补也能启动； */
-/* 但 LD_PRELOAD 会进入所有客户端，补上可避免 nested / 新版客户端    */
-/* 在调用时因未定义符号崩溃。                                         */
-/*                                                                     */
-/* UOS 1.21 与系统 1.23 的 struct wl_proxy 布局一致（本包内 UOS 库的  */
-/* wl_proxy_ref 用 [x0,#44] 访问 refcount，可反推 flags=40、queue=32；*/
-/* 系统 libwayland 的 wl_proxy_get_queue 反汇编也是 ldr x0,[x0,#32]）。*/
-/* 优先转发到真实实现，找不到再按固定偏移读取。                       */
-/* ------------------------------------------------------------------ */
-struct wl_event_queue *wl_proxy_get_queue(const struct wl_proxy *proxy)
-{
-    static struct wl_event_queue *(*real_fn)(const struct wl_proxy *);
-    if (!real_fn)
-        real_fn = (void *)dlsym(RTLD_NEXT, "wl_proxy_get_queue");
-    if (real_fn)
-        return real_fn(proxy);
-    if (!proxy)
-        return NULL;
-    return *(struct wl_event_queue **)((const char *)proxy + 32);
-}
-
-/* ------------------------------------------------------------------ */
-/* Wayland: fix wl_surface_interface missing events.                  */
-/*                                                                     */
-/* UOS 1.21's generated interface table is a *v5* wl_surface (only    */
-/* enter/leave events). Qt6 (built against newer headers) binds        */
-/* wl_compositor at v6, so the compositor sends preferred_buffer_scale */
-/* (event 2) on v6 surfaces -> libwayland dies with                    */
-/* "interface 'wl_surface' has no event 2".                           */
-/*                                                                     */
-/* Fix via DATA-symbol interposition: LD_PRELOAD re-exports            */
-/* wl_surface_interface with event_count=4 and the two v6 events       */
-/* added. Apps reference &wl_surface_interface when creating surfaces, */
-/* so the proxy gets our corrected table.                              */
-/*                                                                     */
-/* IMPORTANT (2026-08-09): Firefox bundles its own wayland             */
-/* implementation (libmozwayland.so, complete v6 wl_surface). The data */
-/* interposition above preempts *its* wl_surface_interface too, which  */
-/* made firefox crash in wl_proxy_marshal_constructor (NULL/garbage    */
-/* methods table). So we prefer copying libmozwayland's own (complete) */
-/* table verbatim when present, and only apply the v5->v6 upgrade to   */
-/* the libwayland-client (UOS 1.21) fallback path. Also force-load the */
-/* source lib with dlopen() so the constructor can never leave the     */
-/* interposed table zero-initialized.                                  */
-/* ------------------------------------------------------------------ */
-
-struct wl_message {
-    const char *name;
-    const char *signature;
-    const struct wl_interface **types;
+struct uos_wl_proxy_layout {
+    void *interface;
+    void *implementation;
+    uint32_t id;
+    uint32_t pad;
+    void *display;
+    void *queue;
+    uint32_t flags;
+    int refcount;
 };
 
-struct wl_interface {
-    const char *name;
-    int version;
-    int method_count;
-    const void *methods;
-    int event_count;
-    const struct wl_message *events;
-};
-
-static struct wl_message compat_surface_events[4];
-struct wl_interface wl_surface_interface;
-
-/* dlopen a lib if it exists (already-loaded libs are reused). */
-static void *shim_dlopen_or_null(const char *soname)
+void wl_proxy_ref(void *proxy)
 {
-    void *h = dlopen(soname, RTLD_LAZY | RTLD_NOLOAD);
-    if (!h)
-        h = dlopen(soname, RTLD_LAZY | RTLD_GLOBAL);
-    return h;
+    ((struct uos_wl_proxy_layout *)proxy)->refcount++;
 }
 
-__attribute__((constructor)) static void compat_surface_init(void)
+int wl_proxy_get_refcount(void *proxy)
 {
-    const struct wl_interface *real = NULL;
-    int from_mozwayland = 0;
+    return ((struct uos_wl_proxy_layout *)proxy)->refcount;
+}
 
-    /* 1) Firefox: 优先使用其自带 libmozwayland 的完整 v6 表（原样使用，
-          避免数据符号拦截破坏 firefox 的 marshal）。 */
-    void *h = shim_dlopen_or_null("libmozwayland.so");
-    if (h && (real = dlsym(h, "wl_surface_interface")))
-        from_mozwayland = 1;
+void wl_proxy_unref(void *proxy)
+{
+    struct uos_wl_proxy_layout *p = (struct uos_wl_proxy_layout *)proxy;
 
-    /* 2) 其他应用: libwayland-client (UOS 1.21, v5)，稍后升到 v6。 */
-    if (!real) {
-        h = shim_dlopen_or_null("libwayland-client.so.0");
-        if (h)
-            real = dlsym(h, "wl_surface_interface");
+    if (p->refcount <= 0)
+        abort();
+    if (--p->refcount == 0) {
+        if (p->flags & 2u) /* WL_PROXY_FLAG_DESTROYED */
+            free(proxy);
+        else
+            abort();
     }
-
-    /* 3) 兜底: 正常 scope 查找。 */
-    if (!real)
-        real = dlsym(RTLD_NEXT, "wl_surface_interface");
-    if (!real)
-        return;
-
-    wl_surface_interface = *real;
-
-    /* firefox 的表已是完整 v6，直接原样使用。 */
-    if (from_mozwayland)
-        return;
-
-    /* UOS 1.21 v5 -> v6: 补上两个 v6 事件。 */
-    wl_surface_interface.version = 6;
-    wl_surface_interface.event_count = 4;
-    compat_surface_events[0] = real->events[0];   /* enter  */
-    compat_surface_events[1] = real->events[1];   /* leave  */
-    compat_surface_events[2].name = "preferred_buffer_scale";
-    compat_surface_events[2].signature = "i";
-    compat_surface_events[2].types = NULL;
-    compat_surface_events[3].name = "preferred_buffer_transform";
-    compat_surface_events[3].signature = "i";
-    compat_surface_events[3].types = NULL;
-    wl_surface_interface.events = compat_surface_events;
 }
