@@ -8,6 +8,12 @@
  *   eglGetPlatformDisplay          (Qt5 wayland-egl plugin links this;
  *                                   hisi only exposes eglGetPlatformDisplayEXT
  *                                   via eglGetProcAddress)
+ *   eglCreatePlatformWindowSurface /
+ *   eglCreatePlatformPixmapSurface (EGL 1.5 entry points Qt6 wayland-egl links;
+ *                                   forwarded to the EXT or old entry points)
+ *   wl_proxy_ref / wl_proxy_unref /
+ *   wl_proxy_get_refcount          (UOS libwayland extensions required by the
+ *                                   BIND_NOW hisi libEGL; system 1.26 lacks them)
  *
  * Build: gcc -O2 -shared -fPIC -o libhisi_gbm_shim.so hisi_gbm_shim.c -ldl
  */

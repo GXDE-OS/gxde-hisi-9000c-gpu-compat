@@ -2,8 +2,8 @@
 
 麒麟 9000c（HiSilicon Maleoon 910）GPU 在 GXDE 下的硬件加速兼容层。
 
-自 GXDE 25.6 起默认合成器由 `gxde-wlcom` 换成 **flakewm**，本包的主入口
-相应改为 `startflakewm_9000c`：由 flakewm 的 GXDE 会话脚本
+当前 GXDE 的默认合成器已由 `gxde-wlcom` 换成 **flakewm**（本机 25.5.1 Beta
+即如此），本包的主入口相应改为 `startflakewm_9000c`：由 flakewm 的 GXDE 会话脚本
 `/usr/bin/startflakewm` 检测到 9000c 内核且存在
 `/usr/bin/startflakewm_9000c` 时跳转到本包提供的硬件加速会话启动器，
 未安装本包则继续默认（hisi 驱动不可用时的软件渲染）流程。
@@ -12,6 +12,10 @@
 只有系统里还装着 `gxde-wlcom` 并选择旧会话时才会用到。
 
 > 适用范围：运行麒麟 `5.10.97-38-9000c` 系列内核的麒麟 9000c 设备。
+>
+> 2026-12-04 修正：会话已统一到系统 libwayland 1.26（不再随包注入 UOS 1.21）；
+> `gxde-ai-see` 汉堡菜单崩溃经单版本复现确认与本包无关（见“一路的艰辛”第 7 条）；
+> TLPM 改为按 DTK 布局自动探测，DTK 全 0.5.9 时恢复模糊/透明（1.0.22）。
 
 ---
 
@@ -92,7 +96,9 @@ flakewm 自身也已内置了 9000c 相关处理（不是本包重复实现）�
    曾用外部 refcount 表实现，导致客户端段错误；1.0.19 改为整包携带 UOS 1.21。
    1.0.21 起改为：**所有进程只用系统 1.26**，shim 直接操作真实
    `struct wl_proxy` 的 refcount 字段（与 UOS 1.21 反汇编语义一致），
-   不再有 1.21/1.26 混用。
+   不再有 1.21/1.26 混用。注意这次统一**没有**修复 `gxde-ai-see` 点汉堡
+   菜单的 `xdg_popup.grab` 崩溃：单版本 1.26 实测仍在其他窗口复现，说明
+   早先把它归因于 1.21/1.26 混用是误判（见第 7 条）。
 
 2. **服务端 EGL 平台不兼容（已被后来的合成器绕过）**：hisi libEGL 没有标准
    `eglGetPlatformDisplay`，`eglGetDisplay(gbm_device)` 也直接 `EGL_BAD_DISPLAY`。
@@ -119,7 +125,7 @@ flakewm 自身也已内置了 9000c 相关处理（不是本包重复实现）�
 4. **换 9000c 内核后**：`vulkaninfo` / GLES / 合成器全部免 shim 通过，
    `GL_RENDERER = Maleoon 910`，硬件桌面成立。
 
-5. **客户端兼容补丁（本包的核心内容）**：即便服务端跑通，桌面上还有两类客户端
+5. **客户端兼容补丁（本包的核心内容）**：即便服务端跑通，桌面上还有几类客户端
    问题需要 `libhisi_gbm_shim.so` 处理：
    - `wl_surface_interface` v5→v6 补丁和 `wl_proxy_get_queue` /
      `wl_display_create_queue_with_name` 兼容函数在 1.0.21 已删除：
@@ -136,6 +142,19 @@ flakewm 自身也已内置了 9000c 相关处理（不是本包重复实现）�
    （`data/scripts/startflakewm`，随 `gxde-flake-session (>= 3.0.6-gxde5)`
    提供）。两个名字必须和各自合成器的检测块一字不差。
 
+7. **误判：ai-see 汉堡菜单崩溃不是本包造成的**（2026-12-04）。现象是点 chat
+   标题栏汉堡菜单、或从菜单打开“设置”时，客户端被 Wayland 协议错误终止：
+   `wl_display@1: error 1: invalid arguments for xdg_popup#77.grab`，随后出现
+   `eglSwapBuffers failed 0x3003`——后者是连接已断后的连带错误，不是根因。
+   早先的排查报告把原因归到“9000c 兼容层让客户端用 UOS libwayland 1.21、
+   服务端用 1.26，客户端/服务端对象表与 opcode 错位”。1.0.21 把整个会话统一
+   到系统 1.26 后，崩溃在其他窗口、其他应用仍可复现，**该归因不成立**；问题
+   不在 GPU/EGL，也不在本包。当前线索指向 `gxde-bernese` 的私有 event queue
+   在仍有 proxy 挂载时销毁（1.26 会报
+   `queue ... destroyed while proxies still attached`），但尚未定论，另行跟踪。
+   教训：版本不一致只能算嫌疑，必须用“只剩一个版本”的配置复现验证，不要把
+   `eglSwapBuffers` 这类断开后的连带错误当成根因。
+
 ---
 
 ## 包内容与工作原理
@@ -145,6 +164,8 @@ flakewm 自身也已内置了 9000c 相关处理（不是本包重复实现）�
 ```
 /usr/bin/startflakewm_9000c                     # flakewm 硬件加速会话启动器（主入口）
 /usr/bin/startgxde_wlcom_9000c                  # gxde-wlcom 旧会话兼容启动器（保留）
+/usr/local/bin/{dedit,firefox,gxde-editor,gxde-movie,obs}
+                                                # 应用级启动劫持（剥离 hisi 环境，见注意事项 15）
 /usr/lib/gxde-hisi-9000c-gpu-compat/
 ├── libhisi_gbm_shim.so                         # LD_PRELOAD 兼容 shim（构建时编译）
 │                                               # 含 UOS wl_proxy_ref/unref/get_refcount
@@ -193,25 +214,37 @@ startgxde_wlcom_9000c
 |---|---|---|---|
 | `DDE_CURRENT_COMPOSITOR` | `GXWM` | `flakewm` | DDE 据此判断合成器 |
 | `GXWM_DONOT_BROADCAST_TLPM` | `ON` | — | wlcom 的 TLPM 开关 |
-| `FLAKEWM_DONOT_BROADCAST_TLPM` | — | 仅混装时 `TRUE` | flakewm 的 TLPM 开关；启动器按 DTK 布局自动探测 |
+| `FLAKEWM_DONOT_BROADCAST_TLPM` | — | 仅混装时 `TRUE` | flakewm 的 TLPM 总开关；自动探测为混装时关闭 |
+| `FLAKEWM_PERSONALIZATION` | — | 仅 `GXDE_9000C_TLPM=058/059` 时 | 强制 flakewm 服务 0.5.8/0.5.9 布局 |
 | `QT_QPA_PLATFORM` | unset | `wayland` | startflakewm 已设置，启动器兜底 |
 | `DISPLAY` | 预先 `:0` | **不导出** | flakewm 在 Xwayland ready 后自己 `setenv` |
 | `WAYLAND_DISPLAY` | 可能残留 | **unset** | 否则 flakewm 误选嵌套后端 |
 
-flakewm 一次只能服务一种 TLPM 线协议布局——它扫描 `libdtk6gui` / `libdtkgui`，
-只要有库还带着 `treeland_personalization_wallpaper_context_v1`（0.5.8 标记）就按
-0.5.8 服务。DTK 混装时 0.5.9 客户端（`gxde-dock`、`gxde-desktop-panel`、
-`gxde-ai-see` 等）起不来：既没有壁纸也没有任务栏，表现就是**登录后黑屏**
-（startdde 日志里 `gxde-dock / gxde-desktop-panel "exit status 255"`）。
+flakewm 一次只能服务一种 TLPM 线协议布局：它在启动时决定布局，可以用
+`FLAKEWM_PERSONALIZATION=058|059`（也接受 `0.5.8` / `0.5.9`）强制，否则扫描
+`libdtk6gui` / `libdtkgui`，只要有库还带着
+`treeland_personalization_wallpaper_context_v1`（0.5.8 标记）就按 0.5.8 服务。
+DTK 混装时 0.5.9 客户端（`gxde-dock`、`gxde-desktop-panel`、`gxde-ai-see` 等）
+起不来：既没有壁纸也没有任务栏，表现就是**登录后黑屏**（startdde 日志里
+`gxde-dock / gxde-desktop-panel "exit status 255"`）。
 
-`startflakewm_9000c` 现在用与 flakewm 相同的标记探测：
-- 全部 0.5.8 / 全部 0.5.9 → 广播 TLPM，DTK 能拿到 `hasBlurWindow()` /
-  `hasNoTitlebar()`，窗口模糊、圆角、终端透明正常工作；
-- 混装 → 关闭广播，所有客户端回退默认外观，会话仍可启动（但没有模糊/圆角）；
+`startflakewm_9000c` 用与 flakewm 相同的标记探测：
+- 全部 0.5.8 / 全部 0.5.9 → 不设置 `FLAKEWM_DONOT_BROADCAST_TLPM`，让 flakewm
+  按探测结果服务，DTK 能拿到 `hasBlurWindow()` / `hasNoTitlebar()`，窗口模糊、
+  圆角、终端透明正常工作；
+- 混装 → 设置 `FLAKEWM_DONOT_BROADCAST_TLPM=TRUE`，不广播该 global，所有客户端
+  回退默认外观，会话仍可启动（但没有模糊/圆角）。这不是唯一选择：也可以接受
+  `GXDE_9000C_TLPM=059`（保住已重编的 DTK6 客户端特效，牺牲仍是 0.5.8 的
+  DTK5 客户端）或 `058`（反过来），比一刀切关广播多保留一半特效；
 - 没有 DTK（chroot 等）→ 让 flakewm 按协议包自行判断。
 
-临时强制：`GXDE_9000C_TLPM=off|058|059|on`。flakewm 只在启动时决定布局，
-改完必须重新登录会话。
+临时强制：`GXDE_9000C_TLPM=off|058|059|on`。`058` / `059` 会设置
+`FLAKEWM_PERSONALIZATION`；`off` 只关广播；`on` 让 flakewm 自行探测。flakewm
+只在启动时决定布局，改完必须重新登录会话。
+
+本机（2026-12-04）`libdtkgui 6.7.44` 与 `libdtk6gui 6.0.48` 都已不含 0.5.8
+标记，启动器探测为 059；重启后确认会话里 `treeland_personalization_manager_v1`
+已广播，模糊/圆角/终端透明由 TLPM 提供。
 
 ### GXDM 默认登录会话
 
@@ -243,9 +276,10 @@ dpkg-buildpackage -b -us -uc -d
 
 CI（`.github/workflows/building.yml`）在推送 tag 时自动构建。
 
-安装依赖：`flakewm (>= 3.0.6-gxde5)`、`gxde-flake-session (>= 3.0.6-gxde5)`
-（提供 `/usr/bin/startflakewm` 与 9000c 跳转块）、`hw-maleoon-910`（提供 hisi
-驱动）、`libwayland-client0`、`libwayland-cursor0`。
+安装依赖：`flakewm (>= 3.0.6-gxde5；本机实测 3.0.6-gxde16)`、
+`gxde-flake-session (>= 3.0.6-gxde5)`（提供 `/usr/bin/startflakewm` 与 9000c
+跳转块）、`hw-maleoon-910`（提供 hisi 驱动）、`libwayland-client0`、
+`libwayland-cursor0`。
 
 > 旧依赖 `gxde-wlcom` 已移除：flakewm 成为默认合成器后本包不再需要它；
 > 若系统仍装有 gxde-wlcom，旧的 `startgxde_wlcom_9000c` 仍可继续工作。
@@ -259,6 +293,9 @@ CI（`.github/workflows/building.yml`）在推送 tag 时自动构建。
      → `/usr/lib/aarch64-linux-gnu/libGFX_hisi.so.0.8.0`
    - 1.0.21 起 server-egl **不再提供** `libwayland-client` / `libwayland-cursor`；
      它们由系统 `libwayland-client0` / `libwayland-cursor0` 提供（1.26）。
+     源码树里仍留着 1.21 的库文件和链接作为历史/回滚素材，
+     `debian/rules` 的 `override_dh_install` 在打包时删除，最终 deb 里没有；
+     不要因为源树里看到就以为会话还会加载 1.21。
    源树里按绝对路径（`/usr/lib/...`）书写，便于阅读；debhelper 打包时会把
    它们规范化为相对链接（例如 `../../aarch64-linux-gnu/libGFX_hisi.so.0.8.0`），
    解析结果与绝对路径一致，这是正常现象。⚠ 不要把它们指向开发机的
@@ -270,12 +307,13 @@ CI（`.github/workflows/building.yml`）在推送 tag 时自动构建。
    `gbm_bo_create_with_modifiers2` / `gbm_bo_get_fd_for_plane`，Xwayland 会因
    undefined symbol 崩溃。`xwayland-mesa` wrapper（unset LD_PRELOAD / LD_LIBRARY_PATH
    后再 exec Xwayland）是这个坑的官方解法，**不要去掉 `WLR_XWAYLAND`**
-   （flakewm 的 vendored wlroots 仍然读这个变量）。
+   （flakewm 使用的 wlroots 仍读这个变量；3.0.6-gxde15 起已回归原版
+   wlroots，原先对 wlroots 的改动内化到合成器自身，但环境变量入口保留）。
 
 3. **`WLR_EGL_NO_MODIFIERS=1` / `KYWC_EGL_NO_MODIFIERS=1` 不能省**，否则 hisi
    拒绝仅含 `{INVALID}` 的 modifier 列表，初始化失败。flakewm 自己读
-   `KYWC_EGL_NO_MODIFIERS`（`src/render/opengl/egl.c`），它 vendored 的 wlroots
-   读 `WLR_EGL_NO_MODIFIERS`，两个都要设。
+   `KYWC_EGL_NO_MODIFIERS`（`src/render/opengl/egl.c`），它使用的 wlroots 读
+   `WLR_EGL_NO_MODIFIERS`，两个都要设。
 
 4. **`WLR_BACKENDS=drm,libinput` 要显式设置**，并 **unset
    `WAYLAND_DISPLAY` / `WAYLAND_SOCKET` / `DISPLAY`**。flakewm 的
@@ -317,8 +355,8 @@ CI（`.github/workflows/building.yml`）在推送 tag 时自动构建。
 
 12. **flakewm 的 hisi 支持在上游，不要在本包重复实现**：`src/util/quirks.c` 的
     `hisi` / `hisi-dpu` 条目、`src/render/opengl/egl.c` 的 9000c gbm modifier
-    顺序 workaround 都属于 flakewm 本身。本包只负责启动环境、UOS libwayland、
-    gbm/shim 和 Xwayland 兜底。
+    顺序 workaround 都属于 flakewm 本身。本包只负责启动环境、系统 libwayland
+    1.26 下的 3 个 UOS 符号兼容、gbm/shim 和 Xwayland 兜底。
 
 13. **本机手工验证流程**（真实设备，会结束当前会话）：
     ```bash
@@ -348,8 +386,12 @@ CI（`.github/workflows/building.yml`）在推送 tag 时自动构建。
       `eglBindAPI(EGL_OPENGL_API)` 失败导致视频初始化失败 → `/usr/local/bin/obs`
     - firefox：hisi libEGL 无法 bind 桌面 GL，WebGL 上下文创建失败
       （`FEATURE_FAILURE_EGL` / `FEATURE_FAILURE_WEBGL_EXHAUSTED_DRIVERS`）
-      → `/usr/local/bin/firefox`。注意 firefox 只 unset `LD_LIBRARY_PATH`、
-      保留 `LD_PRELOAD`，因为 shim 对 libmozwayland 的兼容处理仍然需要。
+      → `/usr/local/bin/firefox`。它只 unset `LD_LIBRARY_PATH`、保留
+      `LD_PRELOAD`；注意 1.0.21 起 shim 已删除 `libmozwayland` 的
+      `wl_surface_interface` 补丁，旧注释里“保留 shim 是因为这个补丁”的理由
+      已不成立，目前保留只是不改变既有行为，是否还需要 shim 未单独回归。
+    - dedit / gxde-editor：同样全剥离 `LD_PRELOAD` / `LD_LIBRARY_PATH`
+      （1.0.8 加入，changelog 没有留下更具体的复现记录）。
     处理方式与 `xwayland-mesa` 相同：装一个 `/usr/local/bin/<app>` 脚本
     （`unset LD_PRELOAD; unset LD_LIBRARY_PATH; exec /usr/bin/<app> "$@"`，
     需要时再禁用 Vulkan ICD；firefox 例外，只剥离 `LD_LIBRARY_PATH`）。
@@ -384,8 +426,10 @@ CI（`.github/workflows/building.yml`）在推送 tag 时自动构建。
       → >0 表示 DTK5 还是 0.5.8；=0 表示也已按 0.5.9 重编；
       `strings -a /usr/lib/aarch64-linux-gnu/libdtk6gui.so.*  | grep -c treeland_personalization_wallpaper_context_v1`
       → 0 表示 DTK6 已经是 0.5.9。
-    处理：`startflakewm_9000c` 现在按与 flakewm 相同的标记探测：
+    处理：`startflakewm_9000c` 按与 flakewm 相同的标记探测：
     全部 0.5.9 / 全部 0.5.8 → 开启广播；混装 → 关闭广播（可进桌面但无模糊/
-    圆角）。可用 `GXDE_9000C_TLPM=off|058|059|on` 覆盖。
-    本机（libdtkgui 6.7.44 + libdtk6gui 6.0.48）均已是 0.5.9，探测结果 059。
+    圆角）。也可用 `FLAKEWM_PERSONALIZATION=058|059`（启动器通过
+    `GXDE_9000C_TLPM=058|059` 设置）强制选一边，而不是直接关广播。
+    本机（libdtkgui 6.7.44 + libdtk6gui 6.0.48）均已是 0.5.9，探测结果 059；
+    重启后已确认 `treeland_personalization_manager_v1` 正常广播。
     flakewm 只在**启动时**决定布局，改完必须重新登录会话。

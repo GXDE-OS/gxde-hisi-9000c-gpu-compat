@@ -7,11 +7,10 @@
 # 也可在文本终端手动执行（先 sudo systemctl stop gxdm）。
 #
 # 组件由 gxde-hisi-9000c-gpu-compat 包提供：
-#   - server-egl/          hisi libEGL/gbm/GLESv2 + UOS libwayland 1.21
-#   - libhisi_gbm_shim.so  eglGetPlatformDisplay + gbm_* 兼容 + 修正的
-#                          wl_surface_interface（解决 Qt6 "no event 2"）
-#                          + wl_proxy_get_queue（flakewm 链接了 wayland 1.23
-#                          才有的符号，UOS 1.21 没有）
+#   - server-egl/          hisi libEGL/gbm/GLESv2/wayland-egl
+#                          （libwayland 用系统 1.26，不再注入 UOS 1.21）
+#   - libhisi_gbm_shim.so  eglGetPlatformDisplay + EGL 1.5 平台表面入口 +
+#                          gbm_* 兼容 + UOS wl_proxy_ref/unref/get_refcount
 #   - xwayland-mesa        Xwayland 用系统 Mesa，避免 hisi GL 崩溃
 # ============================================================
 export PATH=$PATH:/sbin

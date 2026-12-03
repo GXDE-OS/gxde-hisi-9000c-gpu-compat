@@ -14,9 +14,10 @@
 #
 # 处理：
 #   仅 unset LD_LIBRARY_PATH，让 Firefox 的 libEGL/libGLES 回落到
-#   系统 Mesa（llvmpipe）。保留 LD_PRELOAD：
-#   libhisi_gbm_shim.so 对 Firefox 有 libmozwayland 的
-#   wl_surface_interface 兼容处理，实测 Firefox + shim 正常。
+#   系统 Mesa（llvmpipe）。LD_PRELOAD 保留：1.0.21 起 shim 已不再
+#   包含 libmozwayland 的 wl_surface_interface 补丁（系统 libwayland
+#   1.26 原生是 v6 接口），这里保留 shim 只是沿用既有行为，避免改变
+#   已验证可用的组合；若后续确认不需要，可像其它应用一样一并 unset。
 #
 # 安装位置 /usr/local/bin/firefox：桌面 .desktop 的 Exec 是裸命令名
 #   `firefox %U`，按 PATH 解析，/usr/local/bin 优先于 /usr/bin。

@@ -3,16 +3,17 @@
 # startgxde_wlcom_9000c — hisi GPU (Maleoon 910) 硬件加速
 # GXDE / gxde-wlcom 会话启动器（麒麟 9000c 内核）。
 #
-# 兼容保留：GXDE 25.6 起默认会话改为 flakewm，新会话走同目录的
+# 兼容保留：GXDE 当前版本的默认会话已改为 flakewm，新会话走同目录的
 # startflakewm_9000c；本脚本仅供仍安装 gxde-wlcom 的旧会话使用。
 #
 # 由 /usr/bin/startgxde_wlcom 检测到 kirin 9000c 后调用；
 # 也可在文本终端手动执行（先 sudo systemctl stop gxdm）。
 #
 # 组件由 gxde-hisi-9000c-gpu-compat 包提供：
-#   - server-egl/          hisi libEGL/gbm/GLESv2 + UOS libwayland 1.21
-#   - libhisi_gbm_shim.so  eglGetPlatformDisplay + gbm_* 兼容 + 修正的
-#                          wl_surface_interface（解决 Qt6 "no event 2"）
+#   - server-egl/          hisi libEGL/gbm/GLESv2/wayland-egl
+#                          （libwayland 用系统 1.26，不再注入 UOS 1.21）
+#   - libhisi_gbm_shim.so  eglGetPlatformDisplay + EGL 1.5 平台表面入口 +
+#                          gbm_* 兼容 + UOS wl_proxy_ref/unref/get_refcount
 #   - xwayland-mesa        Xwayland 用系统 Mesa，避免 hisi GL 崩溃
 # ============================================================
 export PATH=$PATH:/sbin
