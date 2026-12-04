@@ -18,8 +18,6 @@ Depends:
  hw-maleoon-910,
  libwayland-client0,
  libwayland-cursor0,
- libffi8,
- libgl4es,
  linux-image-5.10.97-38-9000c,
  linux-headers-5.10.97-38-9000c,
  linux-modules-5.10.97-38-9000c,

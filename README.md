@@ -16,6 +16,10 @@
 > 2026-12-04 修正：会话已统一到系统 libwayland 1.26（不再随包注入 UOS 1.21）；
 > `gxde-ai-see` 汉堡菜单崩溃经单版本复现确认与本包无关（见“一路的艰辛”第 7 条）；
 > TLPM 改为按 DTK 布局自动探测，DTK 全 0.5.9 时恢复模糊/透明（1.0.22）。
+>
+> 1.0.23 清理：源码树里的 UOS libwayland 1.21 残留已删除；
+> `dedit` / `gxde-editor` / `gxde-movie` 的启动劫持已移除（实测可直接运行），
+> `firefox` / `obs` 因 hisi 只有 OpenGL ES、缺桌面 GL 而保留。
 
 ---
 
@@ -164,8 +168,7 @@ flakewm 自身也已内置了 9000c 相关处理（不是本包重复实现）�
 ```
 /usr/bin/startflakewm_9000c                     # flakewm 硬件加速会话启动器（主入口）
 /usr/bin/startgxde_wlcom_9000c                  # gxde-wlcom 旧会话兼容启动器（保留）
-/usr/local/bin/{dedit,firefox,gxde-editor,gxde-movie,obs}
-                                                # 应用级启动劫持（剥离 hisi 环境，见注意事项 15）
+/usr/local/bin/{firefox,obs}                     # 应用级启动劫持（剥离 hisi 环境，见注意事项 15）
 /usr/lib/gxde-hisi-9000c-gpu-compat/
 ├── libhisi_gbm_shim.so                         # LD_PRELOAD 兼容 shim（构建时编译）
 │                                               # 含 UOS wl_proxy_ref/unref/get_refcount
@@ -293,9 +296,8 @@ CI（`.github/workflows/building.yml`）在推送 tag 时自动构建。
      → `/usr/lib/aarch64-linux-gnu/libGFX_hisi.so.0.8.0`
    - 1.0.21 起 server-egl **不再提供** `libwayland-client` / `libwayland-cursor`；
      它们由系统 `libwayland-client0` / `libwayland-cursor0` 提供（1.26）。
-     源码树里仍留着 1.21 的库文件和链接作为历史/回滚素材，
-     `debian/rules` 的 `override_dh_install` 在打包时删除，最终 deb 里没有；
-     不要因为源树里看到就以为会话还会加载 1.21。
+     1.0.23 起源码树里也删除了 1.21 的库文件和链接，`debian/rules` 不再需要
+     打包时删除；如果某个旧分支还残留，构建后直接 `dpkg-deb -c` 检查产物。
    源树里按绝对路径（`/usr/lib/...`）书写，便于阅读；debhelper 打包时会把
    它们规范化为相对链接（例如 `../../aarch64-linux-gnu/libGFX_hisi.so.0.8.0`），
    解析结果与绝对路径一致，这是正常现象。⚠ 不要把它们指向开发机的
@@ -378,10 +380,9 @@ CI（`.github/workflows/building.yml`）在推送 tag 时自动构建。
     文件可能被编辑器缓冲覆盖。改 shim 源码后务必确认磁盘上的内容（`objdump -s` /
     `cat`）与预期一致，再构建。
 
-15. **个别应用与 hisi 环境不兼容 → 用 `/usr/local/bin` 劫持启动脚本剥离环境**。
-    会话级 `LD_LIBRARY_PATH=server-egl` + `LD_PRELOAD=libhisi_gbm_shim.so`
-    对所有桌面进程生效，但少数应用会因此崩溃或打不开：
-    - gxde-movie：mpv hwdec 探测加载 libhvgr 段错误 → `/usr/local/bin/gxde-movie`
+15. **只有 firefox / obs 保留 `/usr/local/bin` 劫持**。会话级
+    `LD_LIBRARY_PATH=server-egl` + `LD_PRELOAD=libhisi_gbm_shim.so` 对所有桌面
+    进程生效，但这两个应用需要桌面 GL，而 hisi libEGL 只支持 OpenGL ES：
     - obs-studio：OBS 需要桌面 OpenGL 3.3，hisi libEGL 只支持 OpenGL ES，
       `eglBindAPI(EGL_OPENGL_API)` 失败导致视频初始化失败 → `/usr/local/bin/obs`
     - firefox：hisi libEGL 无法 bind 桌面 GL，WebGL 上下文创建失败
@@ -390,8 +391,8 @@ CI（`.github/workflows/building.yml`）在推送 tag 时自动构建。
       `LD_PRELOAD`；注意 1.0.21 起 shim 已删除 `libmozwayland` 的
       `wl_surface_interface` 补丁，旧注释里“保留 shim 是因为这个补丁”的理由
       已不成立，目前保留只是不改变既有行为，是否还需要 shim 未单独回归。
-    - dedit / gxde-editor：同样全剥离 `LD_PRELOAD` / `LD_LIBRARY_PATH`
-      （1.0.8 加入，changelog 没有留下更具体的复现记录）。
+    1.0.23 删除了 dedit / gxde-editor / gxde-movie 的劫持：实测三者在 hisi
+    会话下可直接启动，gxde-movie 用 `dbus-run-session` + 测试视频验证过播放。
     处理方式与 `xwayland-mesa` 相同：装一个 `/usr/local/bin/<app>` 脚本
     （`unset LD_PRELOAD; unset LD_LIBRARY_PATH; exec /usr/bin/<app> "$@"`，
     需要时再禁用 Vulkan ICD；firefox 例外，只剥离 `LD_LIBRARY_PATH`）。
@@ -433,3 +434,16 @@ CI（`.github/workflows/building.yml`）在推送 tag 时自动构建。
     本机（libdtkgui 6.7.44 + libdtk6gui 6.0.48）均已是 0.5.9，探测结果 059；
     重启后已确认 `treeland_personalization_manager_v1` 正常广播。
     flakewm 只在**启动时**决定布局，改完必须重新登录会话。
+
+19. **为什么不用 gl4es / Zink 去掉最后两个劫持**（2026-12-04 实测）：
+    - gl4es 只实现到 GL 2.1（`glxinfo` 报 `2.1 gl4es wrapper 1.1.7`，GLES2
+      backend），OBS 要 GL 3.3；而且它是 libGL/GLX 层，Firefox 原生 Wayland
+      走 EGL，不经过它。hisi EGL 下 gl4es GLX 直接 `Unable to initialize EGL`。
+    - Zink 是“桌面 GL on Vulkan”的正路，但本机 Maleoon 910（Vulkan 1.2.250）
+      的扩展列表里没有 `VK_KHR_dynamic_rendering` 等 Mesa 26 Zink 需要的特性，
+      `MESA_LOADER_DRIVER_OVERRIDE=zink eglinfo -B` 报
+      `ZINK: failed to choose pdev`，回落到 llvmpipe。
+    - 所以目前 Firefox/OBS 的 `/usr/local/bin` 劫持（剥离 hisi 环境、走系统
+      Mesa/llvmpipe）仍是唯一可用方案；等 libhvgr 补上所需 Vulkan 扩展后，
+      Zink 才有可能用一套环境替换掉这两个脚本。
+    - 反向实现一个 GL 3.3→GLES 3.2 翻译层（类似 ANGLE 的反向）不在本包范围内。

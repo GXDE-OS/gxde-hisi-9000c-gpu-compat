@@ -1,3 +1,23 @@
+gxde-hisi-9000c-gpu-compat (1.0.23) unstable; urgency=medium
+
+  * 清理 1.0.21 遗留：删除源码树里的 UOS libwayland 1.21 客户端/光标库
+    和 server-egl 对应链接；debian/rules 不再需要 override_dh_install
+    在打包时删除它们，最终 deb 内容不变（会话本来只用系统 1.26）。
+  * 删除不再需要的 /usr/local/bin 启动劫持：dedit、gxde-editor、
+    gxde-movie。实测它们在 hisi 会话下可直接运行，gxde-movie 用
+    dbus-run-session + 测试视频验证播放。
+  * 移除未使用的 libgl4es 依赖和冗余的 libffi8（libwayland-client0
+    已经依赖 libffi8）。
+  * 源码树里的 build.sh / startgxde_wlcom_9000c 补上可执行位。
+  * 保留 firefox、obs 劫持：hisi libEGL 只支持 OpenGL ES，
+    eglBindAPI(EGL_OPENGL_API) 返回失败；Firefox WebGL 在 hisi 环境下
+    无法创建上下文，OBS 仍需桌面 GL。gl4es 只到 GL 2.1 且不接管 EGL，
+    Zink 在 Maleoon 910 上因缺 VK_KHR_dynamic_rendering 等特性无法选
+    pdev，两者都替代不了这两个劫持。
+  * README 同步清理后的包内容、劫持清单和 gl4es/Zink 实测结论。
+
+ -- shenmo <shenmo@spark-app.store>  Fri, 04 Dec 2026 20:45:00 +0800
+
 gxde-hisi-9000c-gpu-compat (1.0.22) unstable; urgency=medium
 
   * 修复 1.0.20/1.0.21 在 DTK 布局已对齐的机器上默认关闭 TLPM，导致
