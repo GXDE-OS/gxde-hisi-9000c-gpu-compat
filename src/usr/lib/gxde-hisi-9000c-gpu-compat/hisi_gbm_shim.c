@@ -5,6 +5,10 @@
  *   gbm_bo_create_with_modifiers2  (Xwayland/glamor needs)
  *   gbm_bo_create_with_modifiers   (hisi modifier-list quirk workaround)
  *   gbm_bo_get_fd_for_plane        (Xwayland/glamor needs)
+ *   gbm_bo_get_bpp                 (Xtigervnc needs; Mesa table copy)
+ *   gbm_device_get_format_modifier_plane_count
+ *                                  (xdg-desktop-portal-gxde screencast needs)
+ *   eglCreateImage / eglDestroyImage (Qt6 multimedia ffmpeg plugin needs)
  *   eglGetPlatformDisplay          (Qt5 wayland-egl plugin links this;
  *                                   hisi only exposes eglGetPlatformDisplayEXT
  *                                   via eglGetProcAddress)
@@ -154,6 +158,127 @@ int gbm_bo_get_fd_for_plane(struct gbm_bo *bo, int plane)
         return -1;
     }
     return real_fn(bo);
+}
+
+/* ------------------------------------------------------------------ */
+/* gbm_bo_get_bpp                                                     */
+/*                                                                    */
+/* Mesa 21+ 导出（Xtigervnc 直接链接），hisi libGFX_hisi 没有。        */
+/* 语义就是「每像素位数」：Mesa 的实现是纯查表（gbm.c 的 switch），    */
+/* 与设备无关，所以这里照抄同一张表，用 gbm_bo_get_format() 取格式，   */
+/* 未列出的格式返回 0（与 Mesa 的 default: return 0 一致）。          */
+/* 真 Mesa libgbm 在链上时优先转发。                                  */
+/* ------------------------------------------------------------------ */
+#define SHIM_FOURCC(a, b, c, d) \
+    ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | \
+     ((uint32_t)(d) << 24))
+
+uint32_t gbm_bo_get_bpp(struct gbm_bo *bo)
+{
+    static uint32_t (*real_fn)(struct gbm_bo *);
+    static uint32_t (*get_format)(struct gbm_bo *);
+
+    if (!real_fn)
+        real_fn = (void *)dlsym(RTLD_NEXT, "gbm_bo_get_bpp");
+    if (real_fn)
+        return real_fn(bo);
+
+    if (!get_format)
+        get_format = (void *)dlsym(RTLD_NEXT, "gbm_bo_get_format");
+    if (!get_format)
+        return 0;
+
+    switch (get_format(bo)) {
+    default:
+        return 0;
+    case SHIM_FOURCC('C', '8', ' ', ' '):
+    case SHIM_FOURCC('R', '8', ' ', ' '):
+    case SHIM_FOURCC('R', 'G', 'B', '8'):
+    case SHIM_FOURCC('B', 'G', 'R', '8'):
+        return 8;
+    case SHIM_FOURCC('R', '1', '6', ' '):
+    case SHIM_FOURCC('G', 'R', '8', '8'):
+    case SHIM_FOURCC('X', 'R', '1', '2'):
+    case SHIM_FOURCC('X', 'B', '1', '2'):
+    case SHIM_FOURCC('R', 'X', '1', '2'):
+    case SHIM_FOURCC('B', 'X', '1', '2'):
+    case SHIM_FOURCC('A', 'R', '1', '2'):
+    case SHIM_FOURCC('A', 'B', '1', '2'):
+    case SHIM_FOURCC('R', 'A', '1', '2'):
+    case SHIM_FOURCC('B', 'A', '1', '2'):
+    case SHIM_FOURCC('X', 'R', '1', '5'):
+    case SHIM_FOURCC('X', 'B', '1', '5'):
+    case SHIM_FOURCC('R', 'X', '1', '5'):
+    case SHIM_FOURCC('B', 'X', '1', '5'):
+    case SHIM_FOURCC('A', 'R', '1', '5'):
+    case SHIM_FOURCC('A', 'B', '1', '5'):
+    case SHIM_FOURCC('R', 'A', '1', '5'):
+    case SHIM_FOURCC('B', 'A', '1', '5'):
+    case SHIM_FOURCC('R', 'G', '1', '6'):
+    case SHIM_FOURCC('B', 'G', '1', '6'):
+        return 16;
+    case SHIM_FOURCC('R', 'G', '2', '4'):
+    case SHIM_FOURCC('B', 'G', '2', '4'):
+        return 24;
+    case SHIM_FOURCC('R', 'G', '3', '2'):
+    case SHIM_FOURCC('G', 'R', '3', '2'):
+    case SHIM_FOURCC('X', 'R', '2', '4'):
+    case SHIM_FOURCC('X', 'B', '2', '4'):
+    case SHIM_FOURCC('R', 'X', '2', '4'):
+    case SHIM_FOURCC('B', 'X', '2', '4'):
+    case SHIM_FOURCC('A', 'R', '2', '4'):
+    case SHIM_FOURCC('A', 'B', '2', '4'):
+    case SHIM_FOURCC('R', 'A', '2', '4'):
+    case SHIM_FOURCC('B', 'A', '2', '4'):
+    case SHIM_FOURCC('X', 'R', '3', '0'):
+    case SHIM_FOURCC('X', 'B', '3', '0'):
+    case SHIM_FOURCC('R', 'X', '3', '0'):
+    case SHIM_FOURCC('B', 'X', '3', '0'):
+    case SHIM_FOURCC('A', 'R', '3', '0'):
+    case SHIM_FOURCC('A', 'B', '3', '0'):
+    case SHIM_FOURCC('R', 'A', '3', '0'):
+    case SHIM_FOURCC('B', 'A', '3', '0'):
+        return 32;
+    case SHIM_FOURCC('X', 'B', '4', '8'):
+    case SHIM_FOURCC('A', 'B', '4', '8'):
+    case SHIM_FOURCC('X', 'B', '4', 'H'):
+    case SHIM_FOURCC('A', 'B', '4', 'H'):
+        return 64;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* gbm_device_get_format_modifier_plane_count                         */
+/*                                                                    */
+/* xdg-desktop-portal-gxde 的 ScreenCast（PipeWire dmabuf）后端直接链 */
+/* 接 Mesa gbm 的这个入口（AbstractPipeWireStream::countDmabufModifiers */
+/*  / queryDmabufModifiers），hisi libGFX_hisi 是旧版 gbm，没有导出它。 */
+/* 缺符号不是「某个功能不可用」，而是整个 portal 进程在加载           */
+/* libxdg-desktop-portal-gxde-wayland.so 时就被 ld.so 判死：           */
+/*   symbol lookup error: ... undefined symbol:                       */
+/*   gbm_device_get_format_modifier_plane_count                       */
+/* 所以在 hisi 会话里 portal 永远起不来。                             */
+/*                                                                    */
+/* 语义：调用方拿它的返回值过滤 modifier 列表（<=0 视为不支持）。     */
+/* hisi 只支持单平面 BO（同一文件里 gbm_bo_get_fd_for_plane 也只认    */
+/* plane 0），因此这里返回 1，等价于「单平面可用」。真正的 Mesa      */
+/* libgbm 若已在链上（Xwayland 用 mesa、非 hisi 会话等），优先转发。 */
+/* ------------------------------------------------------------------ */
+int gbm_device_get_format_modifier_plane_count(struct gbm_device *dev,
+        uint32_t format, uint64_t modifier)
+{
+    static int (*real_fn)(struct gbm_device *, uint32_t, uint64_t);
+
+    if (!real_fn)
+        real_fn = (void *)dlsym(RTLD_NEXT,
+                "gbm_device_get_format_modifier_plane_count");
+    if (real_fn)
+        return real_fn(dev, format, modifier);
+
+    (void)dev;
+    (void)format;
+    (void)modifier;
+    return 1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -326,6 +451,92 @@ EGLBoolean eglChooseConfig(EGLDisplay dpy, const EGLint *attrib_list,
         return ok;
 
     return real_fn(dpy, patched, configs, config_size, num_config);
+}
+
+/* ------------------------------------------------------------------ */
+/* EGL 1.5: eglCreateImage / eglDestroyImage                          */
+/*                                                                    */
+/* Qt 6 的多媒体 ffmpeg 插件（libffmpegmediaplugin.so，BIND_NOW）直接  */
+/* 链接这两个 EGL 1.5 核心入口，而 hisi 是 EGL 1.4，只有                */
+/* eglCreateImageKHR / eglDestroyImageKHR（且要经 eglGetProcAddress     */
+/* 获取）。缺符号时整个插件 dlopen 失败，QtMultimedia 在 hisi 会话里   */
+/* 直接不可用。                                                       */
+/*                                                                    */
+/* 注意两种原型不一样：EGL 1.5 核心版收 EGLAttrib（intptr_t）数组，    */
+/* KHR 版收 EGLint（32 位）数组。eglCreateImage 的属性全是小整数      */
+/* （modifier 在 dmabuf 扩展里本来就拆成 LO/HI 两个 32 位属性），      */
+/* 所以这里把 EGLAttrib 列表按对降级成 EGLint 列表再调 KHR；没有 KHR   */
+/* 实现时才退回真正的核心版（原样传 EGLAttrib 列表）。                 */
+/* ------------------------------------------------------------------ */
+typedef void *EGLImage;
+typedef void *EGLContext;
+typedef void *EGLClientBuffer;
+
+EGLImage eglCreateImage(EGLDisplay dpy, EGLContext ctx, EGLenum target,
+                        EGLClientBuffer buffer, const EGLAttrib *attrib_list)
+{
+    static EGLImage (*khr_fn)(EGLDisplay, EGLContext, EGLenum, EGLClientBuffer,
+                              const EGLint *);
+    static EGLImage (*core_fn)(EGLDisplay, EGLContext, EGLenum, EGLClientBuffer,
+                               const EGLAttrib *);
+
+    if (!khr_fn) {
+        void *(*gpa)(const char *) = (void *)dlsym(RTLD_NEXT, "eglGetProcAddress");
+        if (gpa)
+            khr_fn = (EGLImage (*)(EGLDisplay, EGLContext, EGLenum,
+                                   EGLClientBuffer, const EGLint *))
+                     gpa("eglCreateImageKHR");
+    }
+    if (!khr_fn && !core_fn)
+        core_fn = (void *)dlsym(RTLD_NEXT, "eglCreateImage");
+
+    if (!attrib_list) {
+        if (khr_fn)
+            return khr_fn(dpy, ctx, target, buffer, NULL);
+        if (core_fn)
+            return core_fn(dpy, ctx, target, buffer, NULL);
+    } else if (khr_fn) {
+        /* EGLAttrib -> EGLint 降级（成对复制，EGL_NONE 结尾） */
+        EGLint attrs[64];
+        size_t i = 0;
+        for (; i + 1 < sizeof(attrs) / sizeof(attrs[0]); i += 2) {
+            if (attrib_list[i] == SHIM_EGL_NONE) {
+                attrs[i] = SHIM_EGL_NONE;
+                break;
+            }
+            attrs[i] = (EGLint)attrib_list[i];
+            attrs[i + 1] = (EGLint)attrib_list[i + 1];
+        }
+        return khr_fn(dpy, ctx, target, buffer, attrs);
+    } else if (core_fn) {
+        return core_fn(dpy, ctx, target, buffer, attrib_list);
+    }
+
+    errno = ENOSYS;
+    return NULL;
+}
+
+EGLBoolean eglDestroyImage(EGLDisplay dpy, EGLImage image)
+{
+    static EGLBoolean (*khr_fn)(EGLDisplay, EGLImage);
+    static EGLBoolean (*core_fn)(EGLDisplay, EGLImage);
+
+    if (!khr_fn) {
+        void *(*gpa)(const char *) = (void *)dlsym(RTLD_NEXT, "eglGetProcAddress");
+        if (gpa)
+            khr_fn = (EGLBoolean (*)(EGLDisplay, EGLImage))
+                     gpa("eglDestroyImageKHR");
+    }
+    if (!khr_fn && !core_fn)
+        core_fn = (void *)dlsym(RTLD_NEXT, "eglDestroyImage");
+
+    if (khr_fn)
+        return khr_fn(dpy, image);
+    if (core_fn)
+        return core_fn(dpy, image);
+
+    errno = ENOSYS;
+    return 0;
 }
 
 /* ------------------------------------------------------------------ */

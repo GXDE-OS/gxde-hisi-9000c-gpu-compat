@@ -47,10 +47,16 @@
   所以 9000c 上 flakewm 可以真正用 hisi 服务端渲染——这是 25.6 能切换的
   前提之一。
 - hisi libgbm 缺 `gbm_bo_create_with_modifiers2` /
-  `gbm_bo_get_fd_for_plane`，并且对 modifier 列表有坑，Xwayland/glamor 和
-  各种客户端需要 shim 兜底。
+  `gbm_bo_get_fd_for_plane` / `gbm_bo_get_bpp` /
+  `gbm_device_get_format_modifier_plane_count`，并且对 modifier 列表有坑，
+  Xwayland/glamor、xdg-desktop-portal-gxde、Xtigervnc 和各种客户端需要 shim
+  兜底。其中 `gbm_device_get_format_modifier_plane_count` 是**加载期**符号：
+  缺了它，portal 的 wayland 后端 .so 会让整个进程起不来。
 - hisi 是 **EGL 1.4**，没有标准 EGL 1.5 的
-  `eglCreatePlatformWindowSurface` / `eglCreatePlatformPixmapSurface`。
+  `eglCreatePlatformWindowSurface` / `eglCreatePlatformPixmapSurface` /
+  `eglCreateImage` / `eglDestroyImage`（后者只有 KHR 版本，需经
+  `eglGetProcAddress` 获取；Qt6 的 multimedia ffmpeg 插件直接链接核心名字，
+  缺符号时整个插件 dlopen 失败，QtMultimedia 不可用）。
   Qt 6.8 的 wayland-egl 客户端集成直接链接这两个名字，缺符号时整个
   wayland-egl buffer integration 加载失败（日志：
   `Failed to load client buffer integration: wayland-egl`），Qt Quick
@@ -139,6 +145,20 @@ flakewm 自身也已内置了 9000c 相关处理（不是本包重复实现）�
    - Xwayland/glamor 需要的 `gbm_bo_create_with_modifiers2` /
      `gbm_bo_get_fd_for_plane` 由 shim 转发到旧版接口；hisi gbm 的 modifier
      顺序坑也在这里修（详见 shim 注释）。
+   - `gbm_device_get_format_modifier_plane_count`（Mesa gbm 的 dmabuf
+     modifier 平面数查询，hisi gbm 是旧版没有）：xdg-desktop-portal-gxde 的
+     ScreenCast 后端在**链接期**就引用它，会话里 `LD_LIBRARY_PATH` 让
+     `libgbm.so.1` 指向 libGFX_hisi 时，portal 会在 ld.so 阶段直接
+     `undefined symbol` 退出。shim 转发给真 Mesa libgbm，找不到就按 hisi
+     单平面能力返回 1。见 1.0.24 changelog。
+   - `gbm_bo_get_bpp`（Xtigervnc 链接）：语义就是“每像素位数”，Mesa 自己
+     也是纯查表，shim 用 `gbm_bo_get_format()` + 同一张 DRM fourcc 表实现，
+     未列出的格式返回 0（与 Mesa 的 default 一致）。见 1.0.25 changelog。
+   - `eglCreateImage` / `eglDestroyImage`（Qt6 multimedia ffmpeg 插件链接，
+     BIND_NOW）：hisi 只有 `eglCreateImageKHR` / `eglDestroyImageKHR`；
+     shim 把 EGL 1.5 的 EGLAttrib 属性对降级成 EGLint 对再调 KHR，没有 KHR
+     实现时退回真正的核心版。实测 dmabuf 建 EGLImage/destroy 成功。见
+     1.0.25 changelog。
 
 6. **命名与迁移**：会话启动器最初叫 `startgxde_wlcom_hisi9000c`，后按统一
    命名改为 `startgxde_wlcom_9000c`（gxde-wlcom 侧对应 `2.1.6-gxde5`）。
@@ -174,7 +194,17 @@ flakewm 自身也已内置了 9000c 相关处理（不是本包重复实现）�
 │                                               # 含 UOS wl_proxy_ref/unref/get_refcount
 ├── xwayland-mesa                               # Xwayland 剥离 hisi 环境、走系统 Mesa
 └── hisi_gbm_shim.c                             # shim 源码
+
+/usr/lib/systemd/user/xdg-desktop-portal-gxde.service.d/hisi-9000c.conf
+                                                # 给 portal 固定 hisi 栈（ScreenCast 要 hisi gbm）
 ```
+
+`xdg-desktop-portal-gxde` 单独一个 drop-in 的原因见注意事项 20：它由
+systemd --user 启动时拿不到会话里的 `LD_LIBRARY_PATH`/`LD_PRELOAD`，
+只能用 Mesa libgbm，而 Mesa gbm 在这块 GPU 的 render 节点上分配不出
+dmabuf BO；反过来在会话终端里手动启动会继承 hisi 环境、却因缺
+`gbm_device_get_format_modifier_plane_count` 整进程起不来。drop-in 把
+两边统一成 hisi 栈。
 
 调用链（新会话）：
 
@@ -447,3 +477,26 @@ CI（`.github/workflows/building.yml`）在推送 tag 时自动构建。
       Mesa/llvmpipe）仍是唯一可用方案；等 libhvgr 补上所需 Vulkan 扩展后，
       Zink 才有可能用一套环境替换掉这两个脚本。
     - 反向实现一个 GL 3.3→GLES 3.2 翻译层（类似 ANGLE 的反向）不在本包范围内。
+
+20. **`xdg-desktop-portal-gxde` 为什么单独给一个 drop-in**（2026-12-05 踩过）：
+    - portal 的 ScreenCast 后端
+      `libxdg-desktop-portal-gxde-wayland.so` 用
+      `drmDevice->nodes[DRM_NODE_RENDER]`（renderD128）做
+      `gbm_create_device()` + `gbm_bo_create()` 产出 PipeWire dmabuf。
+      实测（本机）：Mesa libgbm 在 render 节点上分配直接 EPERM（dumb buffer
+      只允许 primary 节点，且这块 GPU 没有 Mesa DRI 驱动、Zink 选不到 pdev），
+      hisi libgbm 能正常分配单平面线性 BO。所以 portal 必须跑 hisi gbm。
+    - 但它还**链接期**引用了 `gbm_device_get_format_modifier_plane_count`
+      （`AbstractPipeWireStream::countDmabufModifiers()`），hisi libgbm 没有
+      这个符号，而 portal 的 .so 和主程序都是 `BIND_NOW`：会话里带
+      `LD_LIBRARY_PATH=server-egl` 手动启动时，ld.so 在加载阶段就
+      `undefined symbol` 退出（1.0.24 起由 shim 补上）。
+    - 也就是说“手动启动 = 缺符号退出”“systemd 启动 = 能起但录屏建 BO 失败”
+      是同一个问题的两面。1.0.24 起由 drop-in 把 unit 环境固定成 hisi 栈。
+    - 回退：删掉该 drop-in（或注释两行 Environment=）后
+      `systemctl --user daemon-reload && systemctl --user restart
+      xdg-desktop-portal-gxde`，portal 回到 Mesa 栈，能启动但 ScreenCast 不可用。
+    - 审计方法（以后加新的 GPU 客户端时照做）：找出链接 `libgbm.so.1` /
+      `libEGL.so.1` 的二进制，把它们未定义的 `gbm_*` / `egl*` 符号与
+      `libGFX_hisi` + shim 的导出符号做差集；`BIND_NOW` 的二进制只要差集
+      非空就起不来。

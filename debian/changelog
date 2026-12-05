@@ -1,3 +1,51 @@
+gxde-hisi-9000c-gpu-compat (1.0.25) unstable; urgency=medium
+
+  * shim 补 `gbm_bo_get_bpp`（Xtigervnc 直接链接；Mesa 21+ 导出，hisi
+    libGFX_hisi 没有）。语义是“每像素位数”，Mesa 自己也是纯查表，
+    这里用 `gbm_bo_get_format()` + 同一张 DRM fourcc 表实现，未列出的
+    格式返回 0（与 Mesa 的 default 一致）；真 Mesa libgbm 在链上时转发。
+  * shim 补 `eglCreateImage` / `eglDestroyImage`（Qt6 multimedia 的
+    libffmpegmediaplugin.so 直接链接，且是 BIND_NOW）。hisi 是 EGL 1.4，
+    只有 KHR 版本；shim 把 EGL 1.5 的 EGLAttrib 属性对降级成 EGLint 对，
+    再调 `eglCreateImageKHR` / `eglDestroyImageKHR`，没有 KHR 时才退回
+    真正的核心版。
+  * 本机（9000c，renderD128）实测：
+    - `gbm_bo_get_bpp`：ARGB8888 / XRGB8888 = 32、RGB565 = 16；
+    - `eglCreateImage` 用 dmabuf 建 EGLImage 成功，`eglDestroyImage` 返回 1；
+    - `libffmpegmediaplugin.so` 在 hisi 会话环境下由
+      “undefined symbol: eglDestroyImage” 变为 dlopen 成功。
+  * 重新审计会话内链接 libgbm / libEGL 的二进制：这两处是最后两个已知
+    缺口（其余符号均由 shim 或 libGFX_hisi 覆盖）。
+
+ -- shenmo <shenmo@spark-app.store>  Sat, 05 Dec 2026 13:55:00 +0800
+
+gxde-hisi-9000c-gpu-compat (1.0.24) unstable; urgency=medium
+
+  * 修复 hisi 会话内 /usr/libexec/xdg-desktop-portal-gxde 起不来：
+    libxdg-desktop-portal-gxde-wayland.so（ScreenCast/PipeWire dmabuf
+    后端）直接链接 Mesa gbm 的 gbm_device_get_format_modifier_plane_count，
+    hisi libGFX_hisi 没有这个符号，会话里 LD_LIBRARY_PATH 把 libgbm.so.1
+    重定向到 libGFX_hisi 后，portal 在 ld.so 加载阶段就判死：
+      symbol lookup error: ... libxdg-desktop-portal-gxde-wayland.so:
+      undefined symbol: gbm_device_get_format_modifier_plane_count
+    这不是某个功能不可用，而是整个 portal 进程无法启动。
+  * libhisi_gbm_shim.so 补上 gbm_device_get_format_modifier_plane_count：
+    真 Mesa libgbm 在链上时转发，否则按 hisi 单平面能力返回 1
+    （与 shim 既有的 gbm_bo_get_fd_for_plane 单平面实现一致）。
+  * 实测：hisi 会话环境下 portal 正常启动（"xdg-dde: portal started on
+    wayland"），ScreenCast 后端 version=5 可查询。
+  * 新增 systemd user drop-in
+    /usr/lib/systemd/user/xdg-desktop-portal-gxde.service.d/hisi-9000c.conf，
+    给 portal 固定 hisi 环境（只有 session 导出 LD_LIBRARY_PATH/LD_PRELOAD
+    时它才走 hisi 栈，systemd 启动时两者都没有，行为不一致）。
+    为什么必须用 hisi 栈：portal 的 ScreenCast 在 renderD128 上
+    gbm_create_device()+gbm_bo_create() 分配 dmabuf，系统 Mesa libgbm
+    在这块 GPU 上没有 DRI 驱动、在 render 节点上分配直接 EPERM，而 hisi
+    libgbm 能正常分配单平面 BO。不固定环境的话，portal 能启动但录屏/共享
+    仍在建 BO 处失败。
+
+ -- shenmo <shenmo@spark-app.store>  Sat, 05 Dec 2026 13:06:00 +0800
+
 gxde-hisi-9000c-gpu-compat (1.0.23) unstable; urgency=medium
 
   * 清理 1.0.21 遗留：删除源码树里的 UOS libwayland 1.21 客户端/光标库
