@@ -1,4 +1,5 @@
 # === 构建产物 ===
+build/
 debian/.debhelper/
 debian/gxde-hisi-9000c-gpu-compat/
 debian/gxde-hisi-9000c-gpu-compat.substvars

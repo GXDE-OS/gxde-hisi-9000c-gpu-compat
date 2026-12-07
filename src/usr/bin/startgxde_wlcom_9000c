@@ -6,6 +6,9 @@
 # 兼容保留：GXDE 当前版本的默认会话已改为 flakewm，新会话走同目录的
 # startflakewm_9000c；本脚本仅供仍安装 gxde-wlcom 的旧会话使用。
 #
+# DEPRECATED: 计划 1.2.0 移除。若系统里已经没有 gxde-wlcom，不要再改这个
+# 脚本；新功能/修复一律只进 startflakewm_9000c。
+#
 # 由 /usr/bin/startgxde_wlcom 检测到 kirin 9000c 后调用；
 # 也可在文本终端手动执行（先 sudo systemctl stop gxdm）。
 #

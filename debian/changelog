@@ -1,3 +1,70 @@
+gxde-hisi-9000c-gpu-compat (1.1.0) unstable; urgency=medium
+
+  * 参考 maleoon910-wayland-compat 做的一轮兼容层与工程化升级（P0-P3）。
+
+  [ shim：正确性与 EGL 1.5 ]
+  * 修正 gbm_bo_create_with_modifiers2 的 ABI：上游 <gbm.h> 的 flags 是
+    最后一个参数，1.0.25 及更早把它放在 modifiers 前面。Xwayland 走
+    Mesa、portal 不调用它，所以之前没暴露；任何在 hisi 会话里直接链接
+    该符号的客户端（Chromium/Electron、mpv、嵌套合成器）都会因参数错位
+    把 count 当指针解引用。shim 现在直接 include <gbm.h>/<EGL/egl.h>，
+    同类 ABI 漂移在编译期即可发现。
+  * 拦截 eglGetProcAddress：hisi 的 GPA 对 eglCreateImage /
+    eglCreateSync / eglCreatePlatformWindowSurface / eglGetPlatformDisplay
+    等核心 1.5 名字一律返回 NULL（EXT/KHR 名字正常）。epoxy/GLAD/
+    Chromium/SDL 这类经 GPA 解析的调用方现在能拿到 shim 实现；只导出
+    符号对它们无效。
+  * 补 EGL 1.5 sync 五件套（eglCreateSync / eglDestroySync /
+    eglClientWaitSync / eglWaitSync / eglGetSyncAttrib），转发到 hisi 的
+    KHR 入口；EGLAttrib 与 EGLint 属性对按对转换，避免 64/32 位错读。
+  * 拒绝 X11/XCB Display：hisi 驱动没有任何 X11 支持（二进制里无
+    X11/xcb/DRI2/DRI3 字符串，也不 import XOpenDisplay）。会话级
+    LD_LIBRARY_PATH 会让 X11 客户端把 Display* 交给 hisi，行为未定义。
+    eglGetDisplay/eglGetPlatformDisplay 现在返回 EGL_NO_DISPLAY，让调用方
+    干净地回退 Mesa/GLX。拒绝只在真实 hisi libEGL 上生效（dladdr + realpath
+    判断 provider），Mesa 进程（如保留 LD_PRELOAD 的 firefox wrapper）不受
+    影响。
+  * eglCreateContext 兜底：失败时重试规范化 ES 上下文（版本夹到 2..3，
+    ES3 失败退 ES2），并拒绝显式桌面 GL profile（不再拿 ES 冒充桌面 GL）；
+    真正支持桌面 GL 的 Mesa 第一次就成功，不受影响。
+  * eglChooseConfig 增加 minimal 兜底（window + ES2 + RGBA8888），保留原有
+    桌面 GL -> ES2 重试。
+  * 补 gbm_format_get_name（Mesa 17+ 的纯 fourcc 格式化函数）。
+  * wl_proxy_ref/unref/get_refcount 改用原子操作，并在动手前做
+    struct wl_proxy 布局/字段 sanity check；布局不符时只告警一次并跳过，
+    避免 libwayland 改布局后静默写坏内存。
+  * 新增 HISI_SHIM_DEBUG=1 调试开关，默认完全静默；覆盖 modifier 改写、
+    EGL 回退、X11 拒绝、context/config 兜底等。
+
+  [ 工程化 / 验证 ]
+  * 新增顶层 Makefile：-Wall -Wextra、-fstack-protector-strong、FORTIFY、
+    -z relro/-z now；debian/rules 改为调用 make，打包时跑 make check
+    （符号自检 + 无 GPU 冒烟测试）。
+  * 新增 tools/verify-session.sh（安装为 gxde-hisi-9000c-verify）：只读
+    检查内核/会话、shim 环境、合成器是否加载 libGFX_hisi、globals 是否
+    有 maleoon_buffer_sharing v5、portal、Xwayland。
+  * 新增 tools/wayland-globals（随包安装），供 verify 使用。
+  * 新增 tools/audit-symbols.sh：把“扫 NEEDED libgbm/libEGL 的二进制并
+    diff 未定义符号”自动化，可进 CI。
+  * CI 增加 push/PR 的构建、make check、shellcheck 与 bash -n；tag 构建
+    仍走 GXDE 的 building-deb 复用工作流。
+
+  [ 文档 / 打包 ]
+  * README 精简为安装/验证/排障/卸载；原理、历史踩坑、维护注意事项拆到
+    docs/architecture.md、docs/history.md、docs/maintenance.md，新增
+    docs/upstream-reference.md 记录从参考仓库借鉴/不借鉴的部分。
+  * debian/copyright 删除 1.0.21 已移除的 UOS libwayland 1.21 条目，
+    补充 MIT 归属；Maintainer 邮箱统一为 shenmo@spark-app.store。
+  * startgxde_wlcom_9000c 标记为 deprecated，计划 1.2.0 移除。
+
+  [ 实测 ]
+  * 9000c 本机（5.10.97-38-9000c）shim 预加载探针：eglGetProcAddress 返回
+    核心 1.5 入口、X11 platform/Display 被拒、gbm_format_get_name 正确；
+    make check 与 shellcheck 通过。
+  * 升级后请运行 gxde-hisi-9000c-verify 检查会话是否仍走 hisi 硬加速。
+
+ -- shenmo <shenmo@spark-app.store>  Mon, 07 Dec 2026 20:35:00 +0800
+
 gxde-hisi-9000c-gpu-compat (1.0.25) unstable; urgency=medium
 
   * shim 补 `gbm_bo_get_bpp`（Xtigervnc 直接链接；Mesa 21+ 导出，hisi

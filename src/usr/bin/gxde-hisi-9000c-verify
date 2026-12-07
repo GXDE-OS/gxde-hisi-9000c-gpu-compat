@@ -1,0 +1,3 @@
+#!/bin/sh
+# 9000c 会话自检入口；真正实现随包安装在 lib 目录（和 wayland-globals 放一起）。
+exec /usr/lib/gxde-hisi-9000c-gpu-compat/verify-session.sh "$@"

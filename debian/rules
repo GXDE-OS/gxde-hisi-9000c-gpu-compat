@@ -3,20 +3,20 @@
 %:
 	dh $@
 
-# 编译 LD_PRELOAD 兼容 shim（eglGetPlatformDisplay / gbm_* / UOS wl_proxy_ref 等）
+# 构建 shim 和 wayland-globals（见顶层 Makefile）。
 override_dh_auto_build:
-	gcc -O2 -shared -fPIC \
-	    -o src/usr/lib/gxde-hisi-9000c-gpu-compat/libhisi_gbm_shim.so \
-	    src/usr/lib/gxde-hisi-9000c-gpu-compat/hisi_gbm_shim.c -ldl
+	$(MAKE) all
+
+# 静态符号自检 + 无 GPU 的 gbm_format_get_name 冒烟测试。
+override_dh_auto_test:
+	$(MAKE) check
+
+override_dh_auto_clean:
+	$(MAKE) clean
 
 # 1.0.21 起不再随包安装 UOS libwayland 1.21；所有 GUI 进程使用系统
 # libwayland 1.26，hisi libGFX_hisi 缺少的 wl_proxy_ref / wl_proxy_unref /
 # wl_proxy_get_refcount 由 libhisi_gbm_shim.so 提供。
-
-# 重新构建前清理生成的 .so，避免陈旧产物
-override_dh_clean:
-	rm -f src/usr/lib/gxde-hisi-9000c-gpu-compat/libhisi_gbm_shim.so
-	dh_clean
 
 # 按需求将启动劫持脚本直接装入 /usr/local/bin（dh_usrlocal 只支持整目录树，
 # 不支持 /usr/local/bin 下的单个文件，故跳过；文件由 dpkg 直接管理）

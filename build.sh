@@ -2,7 +2,7 @@
 # ============================================================
 # gxde-hisi-9000c-gpu-compat 构建脚本
 # 用法: ./build.sh          → 在上级目录生成 gxde-hisi-9000c-gpu-compat_*.deb
-# 依赖: dpkg-buildpackage, debhelper, gcc
+# 依赖: dpkg-buildpackage, debhelper, gcc, libgbm-dev, libegl-dev, libwayland-dev
 # ============================================================
 set -e
 cd "$(dirname "$0")"

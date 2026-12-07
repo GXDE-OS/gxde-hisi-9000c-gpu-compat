@@ -1,0 +1,7 @@
+# /usr/local/bin 下的 firefox/obs 劫持是本包的有意设计（见 README 与
+# docs/maintenance.md 注意事项 15）；dpkg 直接管理这两个文件。
+gxde-hisi-9000c-gpu-compat binary: dir-in-usr-local [usr/local/bin/]
+gxde-hisi-9000c-gpu-compat binary: file-in-usr-local [usr/local/bin/firefox]
+gxde-hisi-9000c-gpu-compat binary: file-in-usr-local [usr/local/bin/obs]
+gxde-hisi-9000c-gpu-compat binary: file-in-unusual-dir [usr/local/bin/firefox]
+gxde-hisi-9000c-gpu-compat binary: file-in-unusual-dir [usr/local/bin/obs]

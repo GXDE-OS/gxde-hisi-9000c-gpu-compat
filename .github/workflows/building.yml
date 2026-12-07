@@ -1,13 +1,52 @@
 name: Building Program
-run-name: Building ${{ GITHUB.REPOSITORY }}
+run-name: Building ${{ github.repository }}
 
 on:
   workflow_dispatch:
+  pull_request:
   push:
+    branches:
+      - master
+      - main
     tags:
       - "*"
 
 jobs:
+  checks:
+    name: Build / lint checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential libgbm-dev libegl-dev libwayland-dev shellcheck
+
+      - name: Build
+        run: make
+
+      - name: Shim self-test
+        run: make check
+
+      - name: Shell syntax
+        run: |
+          bash -n tools/verify-session.sh tools/audit-symbols.sh tools/shim-selftest.sh
+          bash -n src/usr/bin/startflakewm_9000c src/usr/bin/startgxde_wlcom_9000c
+          bash -n src/usr/local/bin/firefox src/usr/local/bin/obs
+          sh -n debian/postinst
+
+      - name: ShellCheck
+        run: |
+          shellcheck -S warning \
+            tools/verify-session.sh tools/audit-symbols.sh tools/shim-selftest.sh \
+            src/usr/bin/startflakewm_9000c src/usr/bin/startgxde_wlcom_9000c \
+            src/usr/local/bin/firefox src/usr/local/bin/obs \
+            debian/postinst
+
   call:
+    name: Build deb (tag)
+    if: startsWith(github.ref, 'refs/tags/')
     uses: GXDE-OS/GXDE/.github/workflows/building-deb.yml@master
     secrets: inherit

@@ -1,17 +1,22 @@
 Source: gxde-hisi-9000c-gpu-compat
 Section: utils
 Priority: optional
-Maintainer: shenmo <jifengshenmo@outlook.com>
+Maintainer: shenmo <shenmo@spark-app.store>
 Rules-Requires-Root: no
 Build-Depends:
  debhelper-compat (= 13),
- gcc
+ gcc,
+ libgbm-dev,
+ libegl-dev,
+ libwayland-dev
 Standards-Version: 4.6.2
 Homepage: https://gitee.com/GXDE-OS
 
 Package: gxde-hisi-9000c-gpu-compat
 Architecture: arm64
 Depends:
+ ${misc:Depends},
+ ${shlibs:Depends},
  flakewm (>= 3.0.6-gxde5),
  gxde-flake-session (>= 3.0.6-gxde5),
  gxde-hisi-9000c-audio-compat,
@@ -39,13 +44,25 @@ Description: HiSilicon (Kirin 9000c) GPU compatibility layer for GXDE
     auto-invoked by the flakewm GXDE session when the kirin 9000c
     kernel is detected
   - startgxde_wlcom_9000c, the same launcher for the legacy
-    gxde-wlcom session (kept for one release)
+    gxde-wlcom session (deprecated, planned removal in 1.2.0)
   - system libwayland-client 1.26 for every process; the only UOS-only
     symbols the hisi driver needs (wl_proxy_ref / wl_proxy_unref /
     wl_proxy_get_refcount) are provided by libhisi_gbm_shim.so
-  - libhisi_gbm_shim.so LD_PRELOAD shim (eglGetPlatformDisplay and
-    EGL 1.5 platform-surface entry points for Qt,
-    gbm_bo_create_with_modifiers2/gbm_bo_get_fd_for_plane for Xwayland,
-    plus the UOS wl_proxy_ref/unref/get_refcount ABI shims)
+  - libhisi_gbm_shim.so LD_PRELOAD shim:
+    * gbm_bo_create_with_modifiers2 (correct Mesa ABI), gbm_bo_get_fd_for_plane,
+      gbm_bo_get_bpp, gbm_format_get_name and the modifier-list quirk fix
+    * eglGetPlatformDisplay / eglCreatePlatform*Surface (EGL 1.5 names
+      Qt links directly), EGL 1.5 eglCreateImage/eglDestroyImage and the
+      eglCreateSync/eglClientWaitSync family, plus eglGetProcAddress
+      interposition so clients resolving 1.5 entry points via GPA work too
+    * desktop-GL -> GLES config/context fallback for Qt Quick, with
+      explicit desktop-GL profile requests rejected instead of faked
+    * X11/XCB display rejection: the hisi driver is Wayland/GBM only,
+      so X11 clients fail over to Mesa/GLX cleanly
+    * UOS wl_proxy_ref/unref/get_refcount ABI shims (atomic refcount,
+      layout sanity check)
+  - HISI_SHIM_DEBUG=1 opt-in tracing for every fallback/rewrite
+  - gxde-hisi-9000c-verify, a read-only session checker
+    (hisi server EGL, maleoon_buffer_sharing v5, portal, Xwayland)
   - xwayland-mesa wrapper so Xwayland uses Mesa instead of the hisi GL
  .
