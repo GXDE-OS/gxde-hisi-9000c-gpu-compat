@@ -46,7 +46,18 @@ jobs:
             debian/postinst
 
   call:
-    name: Build deb (tag)
+    name: Build deb (arm64, tag)
     if: startsWith(github.ref, 'refs/tags/')
-    uses: GXDE-OS/GXDE/.github/workflows/building-deb.yml@master
+    # 本包是 Architecture: arm64，直接调用 GXDE 的 arm64 基础构建工作流。
+    # 原来的 building-deb.yml 会拉起 i386/amd64/riscv64/loong64 固定矩阵，
+    # 其中 i386 leg 必然失败，把整个 tag 运行拖红（1.0.22/1.0.23/1.0.25
+    # 都是如此）。这里只保留 arm64，secret/上传路径与 zhuangzhuang 一致。
+    uses: GXDE-OS/GXDE/.github/workflows/building-deb-base-arm64.yml@master
     secrets: inherit
+    with:
+      display-name: arm64-zhuangzhuang
+      arch: arm64
+      rootfs-codename: trixie
+      rootfs-source: https://deb.debian.org/debian/
+      gxde-codename: lizhi
+      gxde-codename-upload: zhuangzhuang
