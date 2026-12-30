@@ -124,10 +124,21 @@ jobs:
             dist/SHA256SUMS
           if-no-files-found: error
 
-      - name: Publish GitHub Release on tag
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            dist/gxde-hisi-9000c-gpu-compat_*_arm64.deb
-            dist/SHA256SUMS
+  call-arm64:
+    name: Build deb / upload to GXDE repo (arm64, tag)
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build-deb
+    # This package is Architecture: arm64. Use the arm64-only GXDE reusable
+    # workflow instead of building-deb.yml, which fans out to amd64/i386/
+    # riscv64/loong64 and makes the whole tag run fail. The reusable workflow
+    # builds in the GXDE rootfs, uploads to zhuangzhuang and creates the
+    # GitHub Release with the _lizhi/dbgsym artifacts.
+    uses: GXDE-OS/GXDE/.github/workflows/building-deb-base-arm64.yml@master
+    secrets: inherit
+    with:
+      display-name: arm64-zhuangzhuang
+      arch: arm64
+      rootfs-codename: trixie
+      rootfs-source: https://deb.debian.org/debian/
+      gxde-codename: lizhi
+      gxde-codename-upload: zhuangzhuang
