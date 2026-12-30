@@ -35,6 +35,7 @@ static pthread_once_t g_vk_once = PTHREAD_ONCE_INIT;
 
 static void init_hvgr_vk_once(void) {
     if (!maleoon_has_hvgr()) return;
+    (void)dlopen("libstdc++.so.6", RTLD_LAZY | RTLD_LOCAL | RTLD_NODELETE);
 
     void *h = dlopen(MALEOON_DIR "/libhvgr.so",
                      RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND | RTLD_NODELETE);

@@ -46,6 +46,13 @@ static void maleoon_on_process_exit(void) {
 }
 
 static void maleoon_hisi_init_once(void) {
+    /*
+     * Pre-load libstdc++.so.6 WITHOUT RTLD_DEEPBIND so processes overriding
+     * malloc/operator new/delete (e.g. Chromium/Electron PartitionAlloc) do not
+     * split allocations between glibc malloc (libstdc++ under DEEPBIND) and
+     * PartitionAlloc (later non-DEEPBIND libraries such as Mesa libgallium).
+     */
+    (void)dlopen("libstdc++.so.6", RTLD_LAZY | RTLD_LOCAL | RTLD_NODELETE);
     void *h = dlopen(MALEOON_DIR "/libGFX_hisi.so.0.8.0",
                      RTLD_LAZY | RTLD_LOCAL | RTLD_DEEPBIND | RTLD_NODELETE);
     if (!h) {
