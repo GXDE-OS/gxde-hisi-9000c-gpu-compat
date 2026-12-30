@@ -8,7 +8,9 @@ Build-Depends:
  gcc,
  make,
  libdrm2,
- libwayland-client0
+ libwayland-client0,
+ libgbm-dev,
+ libegl-dev
 Standards-Version: 4.6.2
 Homepage: https://github.com/GXDE-OS/gxde-hisi-9000c-gpu-compat
 
@@ -49,10 +51,12 @@ Replaces:
  maleoon910-wayland-compat
 Provides:
  maleoon910-wayland-compat
-Description: HiSilicon (Kirin 9000c) zero-injection GPU compatibility layer for GXDE
+Description: HiSilicon (Kirin 9000c) GPU compatibility layer for GXDE
  Enables hardware-accelerated Maleoon 910 Wayland graphics on HiSilicon
- Kirin 9000C machines on both vendor 5.10 and mainline 6.x kernels without
- LD_PRELOAD or LD_LIBRARY_PATH session injection.
+ Kirin 9000C machines. Mainline 6.x kernels use the zero-injection GLVND
+ path; on the 5.10.97-38-9000c kernel, 2.1.0 temporarily restores the v1
+ session injection (server-egl, libhisi_gbm_shim.so, startflakewm_9000c)
+ until the 2.0 regressions in issue #3 are fixed.
  .
  Built from open-source components (based on maleoon910-wayland-compat) and
  derives ELF-patched private copies of Huawei's closed-source libraries from
@@ -63,3 +67,4 @@ Description: HiSilicon (Kirin 9000c) zero-injection GPU compatibility layer for 
   - Isolated Vulkan 1.2 ICD loader (libvulkan_maleoon910.so)
   - KWin <= 6.3 / >= 6.4 and vendor 5.10 modifier compatibility helpers
   - Standard Flatpak GL extension sync (org.freedesktop.Platform.GL.host//1.4)
+  - Temporary v1 LD_PRELOAD/LD_LIBRARY_PATH session fallback on the 9000c kernel

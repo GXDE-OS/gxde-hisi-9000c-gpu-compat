@@ -1,3 +1,32 @@
+gxde-hisi-9000c-gpu-compat (2.1.0) unstable; urgency=medium
+
+  * 临时回退：在 9000c 内核（5.10.97-38-9000c）上恢复 v1 兼容层与会话注入，
+    用于临时恢复 #3 中的 GXDM 与 Qt Quick 透明窗口路径；Venera 的桌面 GL
+    请求仍需单独处理（v1 shim 同样拒绝桌面 GL profile）：
+    - 恢复 server-egl（hisi libEGL/libGLESv2/libgbm/libwayland-egl 符号链接）、
+      libhisi_gbm_shim.so、startflakewm_9000c、startgxde_wlcom_9000c 与
+      xwayland-mesa；
+    - 现有 /usr/bin/startflakewm 与 /usr/bin/startgxde_wlcom 仍会在检测到
+      9000c 内核时自动 exec 旧启动器，因此会重新注入
+      LD_LIBRARY_PATH=server-egl、LD_PRELOAD=libhisi_gbm_shim.so 与
+      WLR_XWAYLAND=xwayland-mesa；
+    - GXDM 会重新识别到旧的 server-egl/libhisi_gbm_shim.so 路径，从而恢复
+      greeter 硬件加速与登录界面动画；
+    - 2.0 的 GLVND EGL Vendor ICD、Mesa GBM 后端、私有 DT_NEEDED 垫片、
+      Vulkan ICD 与 Flatpak GL 扩展全部保留；主线 6.18 内核继续走零注入
+      路径，不会自动启用 v1 注入。
+  * 适配 2.0 的 /usr/local/bin/obs：在检测到 v1 会话注入时剥离
+    LD_LIBRARY_PATH/LD_PRELOAD 并禁用 hisi Vulkan 探测，回到 Mesa 桌面 GL，
+    与 1.1.0 的行为一致；2.0 零注入会话下仍只切 Mesa EGL vendor。
+  * 构建/打包：恢复 libhisi_gbm_shim.so 的 make 目标与安装规则，Build-Depends
+    增加 libgbm-dev、libegl-dev；CI 重新检查 v1 文件并加入脚本语法检查。
+  * 新增 TODO.md：记录彻底移除 v1 兼容层前，必须给 GXDM 增加 2.0 栈
+    （GLVND EGL Vendor / GBM）是否可加速的判定，否则 GXDM 会继续降级到
+    软件渲染并禁用动画。
+  * README 与 legacy 文档同步标注 9000c 内核的临时 v1 回退范围。
+
+ -- shenmo <shenmo@spark-app.store>  Thu, 31 Dec 2026 00:37:33 +0800
+
 gxde-hisi-9000c-gpu-compat (2.0.0) unstable; urgency=medium
 
   * 整体迁移至基于 maleoon910-wayland-compat 的零注入架构：标准 GLVND EGL

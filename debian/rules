@@ -22,6 +22,18 @@ override_dh_auto_install:
 		$(PKGDIR)$(LIBDIR)/maleoon910/libvulkan_maleoon910.so
 	install -Dm755 build/libmaleoon_kwin_drm_shim.so \
 		$(PKGDIR)$(LIBDIR)/maleoon910-gles/libmaleoon_kwin_drm_shim.so
+	# 9000c 内核临时回退：恢复 1.x 的会话注入运行时（见 TODO.md / issue #3）
+	install -Dm755 build/libhisi_gbm_shim.so \
+		$(PKGDIR)/usr/lib/gxde-hisi-9000c-gpu-compat/libhisi_gbm_shim.so
+	install -Dm755 src/usr/lib/gxde-hisi-9000c-gpu-compat/xwayland-mesa \
+		$(PKGDIR)/usr/lib/gxde-hisi-9000c-gpu-compat/xwayland-mesa
+	install -d $(PKGDIR)/usr/lib/gxde-hisi-9000c-gpu-compat/server-egl
+	cp -a src/usr/lib/gxde-hisi-9000c-gpu-compat/server-egl/. \
+		$(PKGDIR)/usr/lib/gxde-hisi-9000c-gpu-compat/server-egl/
+	install -Dm755 src/usr/bin/startflakewm_9000c \
+		$(PKGDIR)/usr/bin/startflakewm_9000c
+	install -Dm755 src/usr/bin/startgxde_wlcom_9000c \
+		$(PKGDIR)/usr/bin/startgxde_wlcom_9000c
 	install -Dm755 build/maleoon910-elf-patch \
 		$(PKGDIR)/usr/libexec/maleoon910-elf-patch
 	install -Dm755 build/maleoon910-kwin-margin \

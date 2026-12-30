@@ -34,7 +34,9 @@ jobs:
             dpkg-dev \
             file \
             libdrm2 \
-            libwayland-client0
+            libwayland-client0 \
+            libgbm-dev \
+            libegl-dev
 
       - name: Check scripts and ensure zero binary blobs in repo
         run: |
@@ -45,6 +47,9 @@ jobs:
             scripts/lib-common.sh \
             scripts/sync-flatpak-gl.sh \
             scripts/verify.sh \
+            src/usr/bin/startflakewm_9000c \
+            src/usr/bin/startgxde_wlcom_9000c \
+            src/usr/lib/gxde-hisi-9000c-gpu-compat/xwayland-mesa \
             src/usr/local/bin/obs \
             src/usr/local/bin/gxde-movie
           sh -n \
@@ -90,6 +95,10 @@ jobs:
             usr/share/gxde-hisi-9000c-gpu-compat/vulkan/maleoon_vulkan.json \
             usr/bin/maleoon910-verify \
             usr/bin/maleoon910-run \
+            usr/bin/startflakewm_9000c \
+            usr/bin/startgxde_wlcom_9000c \
+            usr/lib/gxde-hisi-9000c-gpu-compat/libhisi_gbm_shim.so \
+            usr/lib/gxde-hisi-9000c-gpu-compat/xwayland-mesa \
             usr/local/bin/obs \
             usr/local/bin/gxde-movie \
             etc/environment.d/90-kwin-hisi-drm.conf \
@@ -99,14 +108,19 @@ jobs:
             test -f "/tmp/debroot/$f" || { echo "MISSING: $f" >&2; exit 1; }
           done
 
+          for f in \
+            usr/lib/gxde-hisi-9000c-gpu-compat/server-egl/libEGL.so.1 \
+            usr/lib/gxde-hisi-9000c-gpu-compat/server-egl/libGLESv2.so.2 \
+            usr/lib/gxde-hisi-9000c-gpu-compat/server-egl/libgbm.so.1 \
+            usr/lib/gxde-hisi-9000c-gpu-compat/server-egl/libwayland-egl.so.1; do
+            test -L "/tmp/debroot/$f" || { echo "MISSING SYMLINK: $f" >&2; exit 1; }
+          done
+
           grep -q 'XWAYLAND_NO_GLAMOR' /tmp/debroot/etc/profile.d/kwin-hisi-drm.sh
           grep -q 'QSG_RHI_BACKEND' /tmp/debroot/etc/profile.d/kwin-hisi-drm.sh
           grep -q 'WLR_EGL_NO_MODIFIERS' /tmp/debroot/etc/profile.d/kwin-hisi-drm.sh
 
           for forbidden in \
-            usr/bin/startflakewm_9000c \
-            usr/bin/startgxde_wlcom_9000c \
-            usr/lib/gxde-hisi-9000c-gpu-compat \
             usr/lib/aarch64-linux-gnu/maleoon910/libGFX_hisi.so.0.8.0 \
             usr/lib/aarch64-linux-gnu/maleoon910/libhvgr.so \
             usr/local/bin/firefox; do

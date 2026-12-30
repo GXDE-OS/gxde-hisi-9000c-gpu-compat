@@ -52,7 +52,10 @@ TARGETS = \
 	$(BUILD_DIR)/libEGL_maleoon910.so.0 \
 	$(BUILD_DIR)/hisi-dpu_gbm.so \
 	$(BUILD_DIR)/maleoon910-kwin-margin \
-	$(BUILD_DIR)/maleoon910-elf-patch
+	$(BUILD_DIR)/maleoon910-elf-patch \
+	$(BUILD_DIR)/libhisi_gbm_shim.so
+
+V1_SHIM_SRC = src/usr/lib/gxde-hisi-9000c-gpu-compat/hisi_gbm_shim.c
 
 all: $(TARGETS)
 
@@ -82,6 +85,12 @@ $(BUILD_DIR)/maleoon910-kwin-margin: src/maleoon_kwin_margin.c | $(BUILD_DIR)
 
 $(BUILD_DIR)/maleoon910-elf-patch: src/maleoon_elf_patch.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -fPIE -Isrc $< -o $@
+
+$(BUILD_DIR)/libhisi_gbm_shim.so: $(V1_SHIM_SRC) | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(SHLIB_FLAGS) -std=gnu11 \
+		-fstack-protector-strong -fno-omit-frame-pointer \
+		-Wl,-soname,libhisi_gbm_shim.so -Wl,-z,relro -Wl,-z,now \
+		$< -ldl -o $@
 
 clean:
 	rm -rf $(BUILD_DIR)

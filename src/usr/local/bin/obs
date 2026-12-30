@@ -1,7 +1,21 @@
 #!/bin/bash
 # OBS Studio requires desktop OpenGL 3.3 (EGL_OPENGL_API), while Maleoon 910
-# only implements OpenGL ES 3.2. Route OBS directly to Mesa via standard GLVND
-# vendor selection (zero LD_PRELOAD / LD_LIBRARY_PATH).
+# only implements OpenGL ES 3.2.
+#
+# 2.1.0 temporarily restores the v1 session injection on the 9000c kernel.
+# In that mode OBS must get out of the injected hisi EGL/GBM stack, exactly
+# like the 1.1.0 wrapper did, otherwise it fails to create a desktop GL
+# context.  On the 2.0 GLVND path (mainline 6.x) keep using the standard
+# per-application Mesa vendor selection.
+if [[ "${LD_LIBRARY_PATH:-}" == *gxde-hisi-9000c-gpu-compat* ||
+      "${LD_PRELOAD:-}" == *libhisi_gbm_shim.so* ]]; then
+    unset LD_LIBRARY_PATH LD_PRELOAD
+    export VK_ICD_FILENAMES=/dev/null
+    export VK_DRIVER_FILES=/dev/null
+    exec /usr/bin/obs "$@"
+fi
+
+# Zero-injection 2.0 path: use Mesa for this one process only.
 if [ -e /dev/hvgr0 ] && [ -f /usr/share/glvnd/egl_vendor.d/50_mesa.json ]; then
     export __EGL_VENDOR_LIBRARY_FILENAMES="${__EGL_VENDOR_LIBRARY_FILENAMES:-/usr/share/glvnd/egl_vendor.d/50_mesa.json}"
 fi

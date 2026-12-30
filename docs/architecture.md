@@ -2,6 +2,8 @@
 
 华为 Maleoon 910 原厂闭源用户态驱动（`libGFX_hisi.so.0.8.0` / `libhvgr.so`）最初面向旧版 Wayland/UKUI 环境构建。本项目从 v2.0.0 起彻底取消全局 `LD_PRELOAD` 与桌面环境专用注入脚本，通过 Linux 标准图形插件接口（GLVND / Mesa GBM / Vulkan ICD / Flatpak GL 扩展）配合**闭源私有 `DT_NEEDED` 隔离垫片**与**内核 `hvgr_kmd` CQ `dma_fence` 同步**接入现代 Wayland 图形栈。
 
+> **2.1.0 回退说明**：在 `uname -r` 含 `9000c` 的原厂内核上，本包暂时恢复 v1 会话注入（`server-egl`、`libhisi_gbm_shim.so`、`startflakewm_9000c`、`startgxde_wlcom_9000c`、`xwayland-mesa`），用于规避 [issue #3](https://github.com/GXDE-OS/gxde-hisi-9000c-gpu-compat/issues/3) 中的 2.0 回归。下文“取消全局 `LD_PRELOAD`”描述的是主线 6.18 的 2.0 零注入路径；v1 移除条件见 [TODO.md](TODO.md)。
+
 ## 1. 零 `LD_PRELOAD` 闭源私有垫片架构
 
 - **原地等长 `DT_NEEDED` 修补（`src/maleoon_elf_patch.c`）**：
