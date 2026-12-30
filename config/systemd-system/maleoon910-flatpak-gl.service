@@ -1,0 +1,12 @@
+[Unit]
+Description=Sync Maleoon 910 GPU drivers into Flatpak GL extension (org.freedesktop.Platform.GL.host//1.4)
+After=local-fs.target
+ConditionPathExists=/dev/hvgr0
+ConditionPathExists=/usr/bin/flatpak
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/maleoon910-sync-flatpak-gl install --rpm-hook
+
+[Install]
+WantedBy=multi-user.target

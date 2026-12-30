@@ -1,25 +1,74 @@
 #!/usr/bin/make -f
 
+LIBDIR := /usr/lib/aarch64-linux-gnu
+PKGDIR := $(CURDIR)/debian/gxde-hisi-9000c-gpu-compat
+
 %:
 	dh $@
 
-# 编译 LD_PRELOAD 兼容 shim（eglGetPlatformDisplay / gbm_* / 修正 wl_surface_interface）
 override_dh_auto_build:
-	gcc -O2 -shared -fPIC \
-	    -o src/usr/lib/gxde-hisi-9000c-gpu-compat/libhisi_gbm_shim.so \
-	    src/usr/lib/gxde-hisi-9000c-gpu-compat/hisi_gbm_shim.c -ldl
+	$(MAKE) LIBDIR=$(LIBDIR) clean all
 
-# 重新构建前清理生成的 .so，避免陈旧产物
-override_dh_clean:
-	rm -f src/usr/lib/gxde-hisi-9000c-gpu-compat/libhisi_gbm_shim.so
-	dh_clean
+override_dh_auto_install:
+	install -Dm755 build/libEGL_maleoon910.so.0 \
+		$(PKGDIR)$(LIBDIR)/libEGL_maleoon910.so.0
+	install -Dm755 build/hisi-dpu_gbm.so \
+		$(PKGDIR)$(LIBDIR)/gbm/hisi-dpu_gbm.so
+	install -Dm755 build/libm_drm.so \
+		$(PKGDIR)$(LIBDIR)/maleoon910/libm_drm.so
+	install -Dm755 build/libmaleoon_wl_cli.so.0 \
+		$(PKGDIR)$(LIBDIR)/maleoon910/libmaleoon_wl_cli.so.0
+	install -Dm755 build/libvulkan_maleoon910.so \
+		$(PKGDIR)$(LIBDIR)/maleoon910/libvulkan_maleoon910.so
+	install -Dm755 build/libmaleoon_kwin_drm_shim.so \
+		$(PKGDIR)$(LIBDIR)/maleoon910-gles/libmaleoon_kwin_drm_shim.so
+	install -Dm755 build/maleoon910-elf-patch \
+		$(PKGDIR)/usr/libexec/maleoon910-elf-patch
+	install -Dm755 build/maleoon910-kwin-margin \
+		$(PKGDIR)/usr/lib/systemd/user-environment-generators/90-maleoon910-kwin-margin
+	install -Dm755 config/systemd-user-env/90-maleoon910-510-env \
+		$(PKGDIR)/usr/lib/systemd/user-environment-generators/90-maleoon910-510-env
 
-# 按需求将启动劫持脚本直接装入 /usr/local/bin（dh_usrlocal 只支持整目录树，
-# 不支持 /usr/local/bin 下的单个文件，故跳过；文件由 dpkg 直接管理）
+	install -Dm644 config/glvnd/egl_vendor.d/10_maleoon910.json \
+		$(PKGDIR)/usr/share/glvnd/egl_vendor.d/10_maleoon910.json
+	install -Dm644 config/vulkan/icd.d/maleoon_vulkan.json \
+		$(PKGDIR)/usr/share/gxde-hisi-9000c-gpu-compat/vulkan/maleoon_vulkan.json
+	install -Dm644 config/environment.d/90-kwin-hisi-drm.conf \
+		$(PKGDIR)/etc/environment.d/90-kwin-hisi-drm.conf
+	install -Dm644 config/ld.so.conf.d/99-maleoon910.conf \
+		$(PKGDIR)/etc/ld.so.conf.d/99-maleoon910.conf
+	install -Dm644 config/profile.d/kwin-hisi-drm.sh \
+		$(PKGDIR)/etc/profile.d/kwin-hisi-drm.sh
+	install -Dm644 config/udev/rules.d/99-hvgr-maleoon.rules \
+		$(PKGDIR)/etc/udev/rules.d/99-hvgr-maleoon.rules
+	install -Dm644 config/systemd-system/maleoon910-flatpak-gl.service \
+		$(PKGDIR)/usr/lib/systemd/system/maleoon910-flatpak-gl.service
+
+	install -Dm644 scripts/lib-common.sh \
+		$(PKGDIR)/usr/libexec/maleoon910-lib.sh
+	install -Dm755 scripts/sync-flatpak-gl.sh \
+		$(PKGDIR)/usr/libexec/maleoon910-sync-flatpak-gl
+	install -Dm755 scripts/maleoon910-run.sh \
+		$(PKGDIR)/usr/bin/maleoon910-run
+	install -Dm755 scripts/verify.sh \
+		$(PKGDIR)/usr/bin/maleoon910-verify
+
+	install -Dm755 src/usr/local/bin/obs \
+		$(PKGDIR)/usr/local/bin/obs
+	install -Dm755 src/usr/local/bin/gxde-movie \
+		$(PKGDIR)/usr/local/bin/gxde-movie
+
+	install -Dm644 docs/architecture.md \
+		$(PKGDIR)/usr/share/doc/gxde-hisi-9000c-gpu-compat/architecture.md
+
+override_dh_auto_clean:
+	$(MAKE) clean
+	dh_auto_clean
+
+# Preserve /usr/local/bin/obs and /usr/local/bin/gxde-movie wrappers directly.
 override_dh_usrlocal:
 	@true
 
-override_dh_shlibdeps:
-	dh_shlibdeps --exclude=libwayland-client.so.0.21.0 \
-		--exclude=libhisi_gbm_shim.so \
-		--exclude=libwayland-cursor.so.0.21.0 
+# Service enablement/cleanup is handled safely in postinst/prerm (works in chroot).
+override_dh_installsystemd:
+	@true

@@ -1,0 +1,18 @@
+#!/bin/sh
+# systemd user-environment-generator for vendor 5.10 Kirin 9000C (hisi-dpu).
+# Vendor 5.10 hisi-dpu exposes 0-modifier IN_FORMATS, so wlroots/kywc/flakewm
+# should disable EGL modifier negotiation on 5.10 while leaving mainline 6.x
+# untouched.
+[ -e /dev/hvgr0 ] || exit 0
+[ -d /sys/module/charlotte_dpu_drm ] && exit 0
+
+krel="$(uname -r 2>/dev/null || true)"
+kmaj="${krel%%.*}"
+case "$kmaj" in
+    ''|*[!0-9]*) exit 0 ;;
+esac
+
+if [ "$kmaj" -lt 6 ]; then
+    echo "WLR_EGL_NO_MODIFIERS=1"
+    echo "KYWC_EGL_NO_MODIFIERS=1"
+fi

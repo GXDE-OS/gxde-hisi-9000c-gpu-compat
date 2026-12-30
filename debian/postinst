@@ -1,132 +1,215 @@
-#!/bin/sh
-set -e
+#!/usr/bin/env bash
+set -euo pipefail
 
-# 安装/升级后，把 gxdm 登录界面预选的会话从旧默认（gxde-wlcom）迁移到
-# gxde-flakewm：麒麟 9000c 设备装完本包后，重启/下次登录界面即默认走
-# /usr/bin/startflakewm → /usr/bin/startflakewm_9000c 的 hisi 硬件加速会话。
-#
-# 只迁移「未设置」或「旧默认」的情况：
-#   - 没有 state.conf                                     → 写入 gxde-flakewm
-#   - Session 仍是 gxde-wlcom.desktop / deepin.desktop    → 改成 gxde-flakewm
-#   - 用户已手动选择其他会话（labwc/weston/...）          → 保持不动
-#
-# gxdm 在运行期间会把内存中的会话状态写回 state.conf，所以除了直接修改
-# state.conf，还会放置 gxdm 自己的迁移标记 /var/lib/gxdm/.migrate-to-flakewm，
-# 让 gxdm 下次启动时再迁移一次（gxdm >= 1.3.8-gxde1 支持）。两个动作都是
-# 幂等的，重复执行无副作用。
+LIBDIR="/usr/lib/aarch64-linux-gnu"
+MALEOON_DIR="${LIBDIR}/maleoon910"
+STATE_DIR="/var/lib/maleoon910-wayland-compat"
+PKG_NAME="gxde-hisi-9000c-gpu-compat"
 
-GXDM_STATE=/var/lib/gxdm/state.conf
-GXDM_DIR=/var/lib/gxdm
-GXDM_MARKER=$GXDM_DIR/.migrate-to-flakewm
-FLAKEWM_SESSION=/usr/share/wayland-sessions/gxde-flakewm.desktop
-LEGACY_SESSIONS="/usr/share/wayland-sessions/gxde-wlcom.desktop
+# shellcheck source=/usr/libexec/maleoon910-lib.sh
+source /usr/libexec/maleoon910-lib.sh
+
+find_vendor_blob() {
+    local name="$1" d
+    for d in /usr/lib/aarch64-linux-gnu /usr/lib /lib/aarch64-linux-gnu /usr/lib64; do
+        if [ -f "${d}/${name}" ]; then
+            printf '%s\n' "${d}/${name}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Derive ELF-patched private copies from hw-maleoon-910 and hw-osal atomically
+# so original package files stay untouched and live Wayland sessions never SIGBUS.
+sync_private_blobs() {
+    mkdir -p "$MALEOON_DIR"
+    local name src tmp
+    for name in \
+        libGFX_hisi.so.0.8.0 \
+        libhvgr.so \
+        libbishenggpucompiler_v200.so.15 \
+        libc_secshared.so; do
+        if ! src="$(find_vendor_blob "$name")"; then
+            echo "[${PKG_NAME}] warning: missing vendor library ${name} (check hw-maleoon-910 / hw-osal)" >&2
+            continue
+        fi
+        tmp="${MALEOON_DIR}/.${name}.new.$$"
+        install -m 755 "$src" "$tmp"
+        if [ "$name" = "libGFX_hisi.so.0.8.0" ] || [ "$name" = "libhvgr.so" ]; then
+            /usr/libexec/maleoon910-elf-patch "$tmp"
+        fi
+        mv -f "$tmp" "${MALEOON_DIR}/${name}"
+    done
+    ln -sfn libGFX_hisi.so.0.8.0 "${MALEOON_DIR}/libGFX_hisi.so.0"
+    ln -sfn libGFX_hisi.so.0 "${MALEOON_DIR}/libGFX_hisi.so"
+}
+
+sync_shared_assets() {
+    mkdir -p "$STATE_DIR"
+
+    # Provide /lib/firmware/jmcp_riscv_cf.bin for mainline 6.x hvgr_kmd unless
+    # another package (e.g. the 6.18 kernel image deb) already owns it.
+    if maleoon_dpkg_owned_by_other /lib/firmware/jmcp_riscv_cf.bin && [ -f /lib/firmware/jmcp_riscv_cf.bin ]; then
+        rm -f "${STATE_DIR}/managed-lib-firmware"
+    elif [ -f /vendor/firmware/jmcp_riscv_cf.bin ]; then
+        mkdir -p /lib/firmware
+        install -m 644 /vendor/firmware/jmcp_riscv_cf.bin /lib/firmware/.jmcp_riscv_cf.bin.new.$$
+        mv -f /lib/firmware/.jmcp_riscv_cf.bin.new.$$ /lib/firmware/jmcp_riscv_cf.bin
+        touch "${STATE_DIR}/managed-lib-firmware"
+    fi
+
+    # Divert hw-maleoon-910's raw maleoon_vulkan.json (non-.json suffix so the
+    # Vulkan loader ignores it) and install our RTLD_DEEPBIND ICD wrapper.
+    mkdir -p /etc/vulkan/icd.d
+    local cur_divert
+    cur_divert="$(dpkg-divert --listpackage /etc/vulkan/icd.d/maleoon_vulkan.json 2>/dev/null || true)"
+    if [ -z "$cur_divert" ] && maleoon_dpkg_owned_by_other /etc/vulkan/icd.d/maleoon_vulkan.json; then
+        dpkg-divert --package "$PKG_NAME" --add --rename \
+            --divert /etc/vulkan/icd.d/maleoon_vulkan.json.distrib \
+            /etc/vulkan/icd.d/maleoon_vulkan.json >/dev/null 2>&1 || true
+    fi
+    install -m 644 /usr/share/gxde-hisi-9000c-gpu-compat/vulkan/maleoon_vulkan.json \
+        /etc/vulkan/icd.d/.maleoon_vulkan.json.new.$$
+    mv -f /etc/vulkan/icd.d/.maleoon_vulkan.json.new.$$ /etc/vulkan/icd.d/maleoon_vulkan.json
+    touch "${STATE_DIR}/managed-vulkan-icd"
+}
+
+# Migrate GXDM default login session from legacy gxde-wlcom to gxde-flakewm
+# when unset or still on a legacy default (preserve any manual user selection).
+migrate_gxdm_default_session() {
+    local GXDM_STATE=/var/lib/gxdm/state.conf
+    local GXDM_DIR=/var/lib/gxdm
+    local GXDM_MARKER="${GXDM_DIR}/.migrate-to-flakewm"
+    local FLAKEWM_SESSION=/usr/share/wayland-sessions/gxde-flakewm.desktop
+    local LEGACY_SESSIONS="/usr/share/wayland-sessions/gxde-wlcom.desktop
 /usr/share/wayland-sessions/deepin.desktop
 /usr/share/wayland-sessions/dde.desktop"
 
-# 读取 state.conf 的 [Last] Session=；没有/读不到则输出空。
-current_session() {
-    [ -f "$GXDM_STATE" ] || return 0
-    awk '
-        /^[[:space:]]*\[/ {
-            in_last = ($0 ~ /^[[:space:]]*\[Last\][[:space:]]*$/)
-            next
-        }
-        in_last && /^[[:space:]]*Session[[:space:]]*=/ {
-            sub(/^[^=]*=[[:space:]]*/, "", $0)
-            gsub(/[[:space:]]+$/, "", $0)
-            print
-            exit
-        }
-    ' "$GXDM_STATE" 2>/dev/null || true
-}
+    [ -x /usr/bin/gxdm ] && [ -f "$FLAKEWM_SESSION" ] || return 0
 
-# 把 state.conf 的 [Last] Session 设为全局变量 $GXDM_SESSION，
-# 保留 [Last] User、[Greeter] 等其他配置。
-set_gxdm_default_session() {
-    if [ ! -f "$GXDM_STATE" ]; then
-        # gxdm 已安装但还没写入过 state.conf：直接创建一个最小配置。
-        umask 022
-        printf '[Last]\nSession=%s\n' "$GXDM_SESSION" > "$GXDM_STATE"
-        chown root:root "$GXDM_STATE" 2>/dev/null || true
-        chmod 0644 "$GXDM_STATE"
-        return
+    local session=""
+    if [ -f "$GXDM_STATE" ]; then
+        session="$(awk '
+            /^[[:space:]]*\[/ {
+                in_last = ($0 ~ /^[[:space:]]*\[Last\][[:space:]]*$/)
+                next
+            }
+            in_last && /^[[:space:]]*Session[[:space:]]*=/ {
+                sub(/^[^=]*=[[:space:]]*/, "", $0)
+                gsub(/[[:space:]]+$/, "", $0)
+                print
+                exit
+            }
+        ' "$GXDM_STATE" 2>/dev/null || true)"
     fi
 
-    tmp=$(mktemp /tmp/gxdm-state.XXXXXX)
-    trap 'rm -f "$tmp"' HUP INT QUIT TERM EXIT
+    local should_migrate=0
+    if [ -z "$session" ]; then
+        should_migrate=1
+    else
+        local legacy
+        for legacy in $LEGACY_SESSIONS; do
+            if [ "$session" = "$legacy" ]; then
+                should_migrate=1
+                break
+            fi
+        done
+    fi
+    [ "$should_migrate" -eq 1 ] || return 0
 
-    awk -v session="$GXDM_SESSION" '
-        BEGIN { section = ""; seen_last = 0; replaced = 0 }
-        /^[[:space:]]*\[[^]]*\][[:space:]]*$/ {
-            if (section == "[Last]" && !replaced)
-                print "Session=" session
-            section = $0
-            sub(/^[[:space:]]+/, "", section)
-            sub(/[[:space:]]+$/, "", section)
-            if (section == "[Last]")
-                seen_last = 1
-            print $0
-            next
-        }
-        section == "[Last]" && $0 ~ /^[[:space:]]*Session[[:space:]]*=/ {
-            print "Session=" session
-            replaced = 1
-            next
-        }
-        { print }
-        END {
-            if (section == "[Last]" && !replaced)
-                print "Session=" session
-            if (!seen_last) {
-                if (NR > 0)
-                    printf "\n"
-                print "[Last]"
-                print "Session=" session
+    if [ ! -f "$GXDM_STATE" ]; then
+        mkdir -p "$GXDM_DIR"
+        (
+            umask 022
+            printf '[Last]\nSession=%s\n' "$FLAKEWM_SESSION" > "$GXDM_STATE"
+        )
+        chown root:root "$GXDM_STATE" 2>/dev/null || true
+        chmod 0644 "$GXDM_STATE"
+    else
+        local tmp
+        tmp="$(mktemp /tmp/gxdm-state.XXXXXX)"
+        awk -v session="$FLAKEWM_SESSION" '
+            BEGIN { section = ""; seen_last = 0; replaced = 0 }
+            /^[[:space:]]*\[[^]]*\][[:space:]]*$/ {
+                if (section == "[Last]" && !replaced)
+                    print "Session=" session
+                section = $0
+                sub(/^[[:space:]]+/, "", section)
+                sub(/[[:space:]]+$/, "", section)
+                if (section == "[Last]")
+                    seen_last = 1
+                print $0
+                next
             }
-        }
-    ' "$GXDM_STATE" > "$tmp"
+            section == "[Last]" && $0 ~ /^[[:space:]]*Session[[:space:]]*=/ {
+                print "Session=" session
+                replaced = 1
+                next
+            }
+            { print }
+            END {
+                if (section == "[Last]" && !replaced)
+                    print "Session=" session
+                if (!seen_last) {
+                    if (NR > 0)
+                        printf "\n"
+                    print "[Last]"
+                    print "Session=" session
+                }
+            }
+        ' "$GXDM_STATE" > "$tmp"
+        chmod 0644 "$tmp"
+        cat "$tmp" > "$GXDM_STATE"
+        rm -f "$tmp"
+    fi
 
-    chmod 0644 "$tmp"
-    cat "$tmp" > "$GXDM_STATE"
-    trap - HUP INT QUIT TERM EXIT
-    rm -f "$tmp"
+    if [ -d "$GXDM_DIR" ]; then
+        : > "$GXDM_MARKER"
+        chown gxdm:gxdm "$GXDM_MARKER" 2>/dev/null || true
+        chmod 0600 "$GXDM_MARKER"
+    fi
 }
 
-# 放置 gxdm 的一次性迁移标记，让运行中的 gxdm 下次启动时再迁移一次。
-drop_gxdm_migration_marker() {
-    [ -d "$GXDM_DIR" ] || return 0
-    : > "$GXDM_MARKER"
-    chown gxdm:gxdm "$GXDM_MARKER" 2>/dev/null || true
-    chmod 0600 "$GXDM_MARKER"
-}
-
-case "$1" in
-    configure)
-        # 只有在 gxdm 与 flakewm 会话文件都存在时才动作；本包不对 gxdm
-        # 形成硬依赖，未装显示管理器的环境也能正常装/卸本包。
-        if [ -x /usr/bin/gxdm ] && [ -f "$FLAKEWM_SESSION" ]; then
-            session=$(current_session)
-            case "$session" in
-                "")
-                    # 未设置：设成 flakewm（新装机器）
-                    GXDM_SESSION=$FLAKEWM_SESSION
-                    set_gxdm_default_session
-                    drop_gxdm_migration_marker
-                    ;;
-                *)
-                    # 只迁移旧默认会话，保留用户手动选择的其他会话
-                    for legacy in $LEGACY_SESSIONS; do
-                        if [ "$session" = "$legacy" ]; then
-                            GXDM_SESSION=$FLAKEWM_SESSION
-                            set_gxdm_default_session
-                            drop_gxdm_migration_marker
-                            break
-                        fi
-                    done
-                    ;;
-            esac
+case "${1:-}" in
+    triggered)
+        sync_private_blobs
+        sync_shared_assets
+        /sbin/ldconfig
+        maleoon_configure_kwin_ams "" "${LIBDIR}" || true
+        if [ -x /usr/libexec/maleoon910-sync-flatpak-gl ]; then
+            /usr/libexec/maleoon910-sync-flatpak-gl install --rpm-hook || true
         fi
-    ;;
+        exit 0
+        ;;
+    configure)
+        maleoon_cleanup_legacy_paths "" "${LIBDIR}"
+        sync_private_blobs
+        sync_shared_assets
+        /sbin/ldconfig
+
+        if command -v udevadm >/dev/null 2>&1; then
+            udevadm control --reload-rules 2>/dev/null || true
+            udevadm trigger --subsystem-match=misc --subsystem-match=drm 2>/dev/null || true
+        fi
+
+        maleoon_configure_kwin_ams "" "${LIBDIR}" || true
+
+        if command -v systemctl >/dev/null 2>&1; then
+            systemctl enable maleoon910-flatpak-gl.service >/dev/null 2>&1 || true
+        else
+            mkdir -p /etc/systemd/system/multi-user.target.wants
+            ln -sf /usr/lib/systemd/system/maleoon910-flatpak-gl.service \
+                /etc/systemd/system/multi-user.target.wants/maleoon910-flatpak-gl.service
+        fi
+
+        if [ -x /usr/libexec/maleoon910-sync-flatpak-gl ]; then
+            /usr/libexec/maleoon910-sync-flatpak-gl install --rpm-hook || true
+        fi
+
+        migrate_gxdm_default_session
+        ;;
 esac
 
+#DEBHELPER#
 exit 0

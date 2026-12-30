@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[ -f /usr/libexec/maleoon910-lib.sh ] && source /usr/libexec/maleoon910-lib.sh
+
+if [ "${1:-}" = "remove" ]; then
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl disable maleoon910-flatpak-gl.service >/dev/null 2>&1 || true
+    fi
+    rm -f /etc/systemd/system/multi-user.target.wants/maleoon910-flatpak-gl.service
+    rm -f /etc/systemd/user/plasma-kwin_wayland.service.d/11-maleoon910-no-ams.conf \
+          /etc/systemd/user/plasma-kwin_wayland.service.d/11-maleoon910-ams.conf
+    if declare -F maleoon_restore_kwin_cap >/dev/null 2>&1; then
+        maleoon_restore_kwin_cap ""
+    fi
+    if [ -x /usr/libexec/maleoon910-sync-flatpak-gl ]; then
+        /usr/libexec/maleoon910-sync-flatpak-gl uninstall --rpm-hook || true
+    fi
+fi
+
+#DEBHELPER#
+exit 0

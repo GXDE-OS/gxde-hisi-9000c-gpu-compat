@@ -1,0 +1,10 @@
+GLIBC_2.17 {
+    global:
+        open;
+        open64;
+        openat;
+        openat64;
+        access;
+        faccessat;
+        realpath;
+};
