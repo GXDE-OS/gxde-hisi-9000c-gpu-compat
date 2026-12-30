@@ -1,63 +1,133 @@
-name: Building Program
-run-name: Building ${{ github.repository }}
+name: Build ARM64 DEB
 
 on:
   workflow_dispatch:
-  pull_request:
   push:
     branches:
-      - master
-      - main
+      - "2.0"
+      - "master"
+      - "main"
     tags:
       - "*"
+  pull_request:
+    branches:
+      - "2.0"
+      - "master"
+      - "main"
+
+permissions:
+  contents: write
 
 jobs:
-  checks:
-    name: Build / lint checks
-    runs-on: ubuntu-latest
+  build-deb:
+    runs-on: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential libgbm-dev libegl-dev libwayland-dev shellcheck
+            build-essential \
+            debhelper \
+            dpkg-dev \
+            file \
+            libdrm2 \
+            libwayland-client0
 
-      - name: Build
-        run: make
-
-      - name: Shim self-test
-        run: make check
-
-      - name: Shell syntax
+      - name: Check scripts and ensure zero binary blobs in repo
         run: |
-          bash -n tools/verify-session.sh tools/audit-symbols.sh tools/shim-selftest.sh
-          bash -n src/usr/bin/startflakewm_9000c src/usr/bin/startgxde_wlcom_9000c
-          bash -n src/usr/local/bin/firefox src/usr/local/bin/obs
-          sh -n debian/postinst
+          bash -n \
+            debian/postinst \
+            debian/prerm \
+            debian/postrm \
+            scripts/lib-common.sh \
+            scripts/sync-flatpak-gl.sh \
+            scripts/verify.sh \
+            src/usr/local/bin/obs \
+            src/usr/local/bin/gxde-movie
+          sh -n \
+            config/systemd-user-env/90-maleoon910-510-env \
+            config/profile.d/kwin-hisi-drm.sh \
+            scripts/maleoon910-run.sh
+          if find . -not -path './.git/*' -type f -exec file -b {} + | grep -qE 'ELF|ar archive'; then
+            echo "ERROR: unexpected binary blob found in source tree" >&2
+            exit 1
+          fi
 
-      - name: ShellCheck
+      - name: Build arm64 deb package
         run: |
-          shellcheck -S warning \
-            tools/verify-session.sh tools/audit-symbols.sh tools/shim-selftest.sh \
-            src/usr/bin/startflakewm_9000c src/usr/bin/startgxde_wlcom_9000c \
-            src/usr/local/bin/firefox src/usr/local/bin/obs \
-            debian/postinst
+          ./build.sh
+          mkdir -p dist
+          cp -v ../gxde-hisi-9000c-gpu-compat_*_arm64.deb dist/
+          (cd dist && sha256sum gxde-hisi-9000c-gpu-compat_*_arm64.deb > SHA256SUMS)
+          cat dist/SHA256SUMS
 
-  call:
-    name: Build deb (arm64, tag)
-    if: startsWith(github.ref, 'refs/tags/')
-    # 本包是 Architecture: arm64，直接调用 GXDE 的 arm64 基础构建工作流。
-    # 原来的 building-deb.yml 会拉起 i386/amd64/riscv64/loong64 固定矩阵，
-    # 其中 i386 leg 必然失败，把整个 tag 运行拖红（1.0.22/1.0.23/1.0.25
-    # 都是如此）。这里只保留 arm64，secret/上传路径与 zhuangzhuang 一致。
-    uses: GXDE-OS/GXDE/.github/workflows/building-deb-base-arm64.yml@master
-    secrets: inherit
-    with:
-      display-name: arm64-zhuangzhuang
-      arch: arm64
-      rootfs-codename: trixie
-      rootfs-source: https://deb.debian.org/debian/
-      gxde-codename: lizhi
-      gxde-codename-upload: zhuangzhuang
+      - name: Verify deb metadata and payload
+        run: |
+          deb="$(ls dist/gxde-hisi-9000c-gpu-compat_*_arm64.deb | head -n 1)"
+          dpkg-deb -I "$deb"
+          dpkg-deb -c "$deb"
+
+          rm -rf /tmp/debroot
+          dpkg-deb -x "$deb" /tmp/debroot
+
+          for f in \
+            usr/share/glvnd/egl_vendor.d/10_maleoon910.json \
+            usr/lib/aarch64-linux-gnu/libEGL_maleoon910.so.0 \
+            usr/lib/aarch64-linux-gnu/gbm/hisi-dpu_gbm.so \
+            usr/lib/aarch64-linux-gnu/maleoon910/libm_drm.so \
+            usr/lib/aarch64-linux-gnu/maleoon910/libmaleoon_wl_cli.so.0 \
+            usr/lib/aarch64-linux-gnu/maleoon910/libvulkan_maleoon910.so \
+            usr/lib/aarch64-linux-gnu/maleoon910-gles/libmaleoon_kwin_drm_shim.so \
+            usr/libexec/maleoon910-elf-patch \
+            usr/libexec/maleoon910-lib.sh \
+            usr/libexec/maleoon910-sync-flatpak-gl \
+            usr/lib/systemd/system/maleoon910-flatpak-gl.service \
+            usr/lib/systemd/user-environment-generators/90-maleoon910-510-env \
+            usr/lib/systemd/user-environment-generators/90-maleoon910-kwin-margin \
+            usr/share/gxde-hisi-9000c-gpu-compat/vulkan/maleoon_vulkan.json \
+            usr/bin/maleoon910-verify \
+            usr/bin/maleoon910-run \
+            usr/local/bin/obs \
+            usr/local/bin/gxde-movie \
+            etc/environment.d/90-kwin-hisi-drm.conf \
+            etc/profile.d/kwin-hisi-drm.sh \
+            etc/ld.so.conf.d/99-maleoon910.conf \
+            etc/udev/rules.d/99-hvgr-maleoon.rules; do
+            test -f "/tmp/debroot/$f" || { echo "MISSING: $f" >&2; exit 1; }
+          done
+
+          grep -q 'XWAYLAND_NO_GLAMOR' /tmp/debroot/etc/profile.d/kwin-hisi-drm.sh
+          grep -q 'QSG_RHI_BACKEND' /tmp/debroot/etc/profile.d/kwin-hisi-drm.sh
+          grep -q 'WLR_EGL_NO_MODIFIERS' /tmp/debroot/etc/profile.d/kwin-hisi-drm.sh
+
+          for forbidden in \
+            usr/bin/startflakewm_9000c \
+            usr/bin/startgxde_wlcom_9000c \
+            usr/lib/gxde-hisi-9000c-gpu-compat \
+            usr/lib/aarch64-linux-gnu/maleoon910/libGFX_hisi.so.0.8.0 \
+            usr/lib/aarch64-linux-gnu/maleoon910/libhvgr.so \
+            usr/local/bin/firefox; do
+            test ! -e "/tmp/debroot/$forbidden" || { echo "FORBIDDEN: $forbidden" >&2; exit 1; }
+          done
+
+          echo "All deb payload checks passed."
+
+      - name: Upload deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gxde-hisi-9000c-gpu-compat-arm64-deb
+          path: |
+            dist/gxde-hisi-9000c-gpu-compat_*_arm64.deb
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/gxde-hisi-9000c-gpu-compat_*_arm64.deb
+            dist/SHA256SUMS

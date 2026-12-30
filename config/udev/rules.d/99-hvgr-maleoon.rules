@@ -1,0 +1,6 @@
+# Allow unprivileged GPU access and mirror /dev/hvgr* into /dev/dri/ (same
+# devtmpfs inode) so Flatpak apps with standard --device=dri can access the
+# Maleoon 910 GPU without requiring --device=all.
+ACTION=="add|change", SUBSYSTEM=="misc", KERNEL=="hvgr*", MODE="0666", RUN+="/bin/sh -c 'PATH=/usr/bin:/bin mkdir -p /dev/dri && PATH=/usr/bin:/bin ln -f /dev/%k /dev/dri/%k'"
+ACTION=="remove", SUBSYSTEM=="misc", KERNEL=="hvgr*", RUN+="/bin/sh -c 'PATH=/usr/bin:/bin rm -f /dev/dri/%k'"
+SUBSYSTEM=="drm", KERNEL=="renderD*", MODE="0666"

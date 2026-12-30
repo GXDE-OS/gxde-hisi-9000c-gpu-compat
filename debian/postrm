@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+LIBDIR="/usr/lib/aarch64-linux-gnu"
+MALEOON_DIR="${LIBDIR}/maleoon910"
+STATE_DIR="/var/lib/maleoon910-wayland-compat"
+PKG_NAME="gxde-hisi-9000c-gpu-compat"
+
+dpkg_owned_by_other() {
+    local path="$1" out=""
+    if command -v dpkg-query >/dev/null 2>&1; then
+        out="$(dpkg-query -S "$path" 2>/dev/null || true)"
+    fi
+    [ -n "$out" ] || return 1
+    printf '%s\n' "$out" | awk -F: '{print $1}' | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' \
+        | grep -vqE '^(gxde-hisi-9000c-gpu-compat(:arm64)?|maleoon910-wayland-compat(:arm64)?|)$'
+}
+
+kwin_needs_no_ams_fallback() {
+    local lib ver maj rest min
+    for lib in \
+        /usr/lib/aarch64-linux-gnu/libkwin.so.[0-9]*.[0-9]* \
+        /usr/lib64/libkwin.so.[0-9]*.[0-9]* \
+        /usr/lib/libkwin.so.[0-9]*.[0-9]*; do
+        if [ -f "$lib" ] && [ ! -L "$lib" ]; then
+            ver="${lib##*libkwin.so.}"
+            maj="${ver%%.*}"
+            rest="${ver#*.}"
+            min="${rest%%.*}"
+            [ "$maj" -eq 6 ] 2>/dev/null && [ "$min" -le 3 ] 2>/dev/null && return 0
+            return 1
+        fi
+    done
+    return 1
+}
+
+if [ "${1:-}" = "remove" ] || [ "${1:-}" = "purge" ]; then
+    rm -f "${MALEOON_DIR}/libGFX_hisi.so.0.8.0" \
+          "${MALEOON_DIR}/libGFX_hisi.so.0" \
+          "${MALEOON_DIR}/libGFX_hisi.so" \
+          "${MALEOON_DIR}/libhvgr.so" \
+          "${MALEOON_DIR}/libbishenggpucompiler_v200.so.15" \
+          "${MALEOON_DIR}/libc_secshared.so"
+    rmdir "${MALEOON_DIR}" 2>/dev/null || true
+    rm -f /dev/dri/hvgr* 2>/dev/null || true
+
+    if [ -f "${STATE_DIR}/managed-lib-firmware" ]; then
+        if ! dpkg_owned_by_other /lib/firmware/jmcp_riscv_cf.bin; then
+            rm -f /lib/firmware/jmcp_riscv_cf.bin
+        fi
+        rm -f "${STATE_DIR}/managed-lib-firmware"
+    fi
+
+    if [ -f "${STATE_DIR}/managed-vulkan-icd" ]; then
+        rm -f /etc/vulkan/icd.d/maleoon_vulkan.json
+        if [ "$(dpkg-divert --listpackage /etc/vulkan/icd.d/maleoon_vulkan.json 2>/dev/null || true)" = "$PKG_NAME" ]; then
+            dpkg-divert --package "$PKG_NAME" --remove --rename \
+                --divert /etc/vulkan/icd.d/maleoon_vulkan.json.distrib \
+                /etc/vulkan/icd.d/maleoon_vulkan.json >/dev/null 2>&1 || true
+        fi
+        rm -f "${STATE_DIR}/managed-vulkan-icd"
+    fi
+fi
+
+if [ "${1:-}" = "purge" ]; then
+    rm -f /etc/environment.d/91-kwin-hisi-drm-no-ams.conf \
+          /etc/systemd/user/plasma-kwin_wayland.service.d/11-maleoon910-no-ams.conf \
+          /etc/systemd/user/plasma-kwin_wayland.service.d/11-maleoon910-ams.conf
+    rm -rf "$STATE_DIR"
+elif [ "${1:-}" = "remove" ]; then
+    if kwin_needs_no_ams_fallback; then
+        mkdir -p /etc/environment.d
+        cat > /etc/environment.d/91-kwin-hisi-drm-no-ams.conf <<'CONF'
+# Preserved on uninstall for KWin <= 6.3 on Kirin 9000C (hisi-dpu) so stock Mesa
+# KDE Wayland still boots without libmaleoon_kwin_drm_shim.so (apt purge removes it).
+KWIN_DRM_NO_AMS=1
+CONF
+    fi
+fi
+
+/sbin/ldconfig
+
+#DEBHELPER#
+exit 0

@@ -1,0 +1,7 @@
+interest-noawait /usr/lib/aarch64-linux-gnu/libGFX_hisi.so.0.8.0
+interest-noawait /usr/lib/aarch64-linux-gnu/libhvgr.so
+interest-noawait /usr/lib/aarch64-linux-gnu/libbishenggpucompiler_v200.so.15
+interest-noawait /usr/lib/libc_secshared.so
+interest-noawait /vendor/firmware/jmcp_riscv_cf.bin
+interest-noawait /usr/bin/flatpak
+interest-noawait /usr/bin/kwin_wayland

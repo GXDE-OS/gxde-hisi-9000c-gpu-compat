@@ -1,3 +1,31 @@
+gxde-hisi-9000c-gpu-compat (2.0.0) unstable; urgency=medium
+
+  * 整体迁移至基于 maleoon910-wayland-compat 的零注入架构：标准 GLVND EGL
+    Vendor ICD（10_maleoon910.json -> libEGL_maleoon910.so.0）、标准 Mesa
+    GBM 后端插件（hisi-dpu_gbm.so）、原地 DT_NEEDED 隔离垫片
+    （libmaleoon_wl_cli.so.0 / libm_drm.so）与隔离 Vulkan 1.2 引导库
+    （libvulkan_maleoon910.so）。
+  * 同时支持原厂 5.10.97-38-9000c 与主线 6.18 内核，移除 5.10 会话启动器
+    注入（startflakewm_9000c / startgxde_wlcom_9000c）、UOS libwayland 1.21
+    与 LD_PRELOAD shim（libhisi_gbm_shim.so），桌面进程全程使用系统原版
+    libwayland 与 Mesa/GLVND。
+  * 保持包体 100% 开源：postinst 与 dpkg triggers 从已安装的 hw-maleoon-910
+    与 hw-osal 原子派生私有副本并原地修补 DT_NEEDED，使用 dpkg-divert 接管
+    /etc/vulkan/icd.d/maleoon_vulkan.json，并自动同步 jmcp_riscv_cf.bin 到
+    /lib/firmware（不覆盖内核自带固件）。
+  * 补齐 5.10 modifier 防护（hisi-dpu_gbm.so 过滤 INVALID modifier + 仅在
+    5.10 内核导出 WLR_EGL_NO_MODIFIERS / KYWC_EGL_NO_MODIFIERS），并在
+    /etc/profile.d/kwin-hisi-drm.sh 补齐 XWAYLAND_NO_GLAMOR=1 与
+    QSG_RHI_BACKEND=opengl（覆盖 gxdm 登录 shell 会话）；保留 KWin 兼容与
+    Flatpak GL 扩展自动同步支持。
+  * 移除过时的 dedit / gxde-editor / firefox / xwayland-mesa 劫持脚本；将
+    obs 简化为 GLVND 环境变量切回 50_mesa.json，gxde-movie 仅保留 Vulkan
+    探测规避（均零 LD_PRELOAD / LD_LIBRARY_PATH）。
+  * 重写 GitHub Actions CI 流程（ubuntu-24.04-arm 原生构建、校验并产出
+    arm64 deb 与 SHA256SUMS）。
+
+ -- meixu0 <zqjmdhz@gmail.com>  Wed, 30 Dec 2026 17:05:00 +0800
+
 gxde-hisi-9000c-gpu-compat (1.1.0) unstable; urgency=medium
 
   * 参考 maleoon910-wayland-compat 做的一轮兼容层与工程化升级（P0-P3）。

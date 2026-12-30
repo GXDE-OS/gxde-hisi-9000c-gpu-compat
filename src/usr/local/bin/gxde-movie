@@ -1,0 +1,10 @@
+#!/bin/bash
+# gxde-movie (Qt6 + libmpv) clears WAYLAND_DISPLAY and runs over XWayland, so
+# GLVND already routes its EGL/GLX to Mesa. Disable Vulkan ICD probing on
+# Kirin 9000C to prevent libmpv hwdec-preload from triggering libhvgr.so crashes
+# on vendor 5.10 kernels (zero LD_PRELOAD / LD_LIBRARY_PATH).
+if [ -e /dev/hvgr0 ]; then
+    export VK_ICD_FILENAMES=/dev/null
+    export VK_DRIVER_FILES=/dev/null
+fi
+exec /usr/bin/gxde-movie "$@" -platform dxcb
